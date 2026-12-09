@@ -17,3 +17,5 @@ LemonUI*.dll
 *.user
 Thumbs.db
 desktop.ini
+# 发布包（走 Release 附件，不入库）
+CarShare-*.zip
