@@ -25,6 +25,7 @@
 ## 功能
 
 - **F6 菜单**：存车 / 叫车 / 换车 / 修复 / 归还 / 删除 / 销毁 / 重读
+- **分类菜单（1.2.0）**：F6 一打开就是全部汽车，平铺直选；摩托 · 两轮 / 飞行器 / 船艇收进二级菜单，入口固定摆在菜单最上面
 - **换车一个动作**：坐在车上点别的车 → 自动先把当前车存（或更新）进库，再刷出目标车
 - **点自己那台（带 ★）= 只刷新记录**，不换车，适合改完改装想立刻存
 - **存款识别预览**：`存入 / 更新当前车` 这行直接显示识别到的改装项数、主副漆、车牌，点之前就能核对
@@ -34,6 +35,8 @@
 - **彻底销毁**：删记录 + 删世界实体 + 删地图图标，需二次确认
 - **角色归属 M / F / T**，行标题按角色上色（M 蓝 / F 绿 / T 橙），当前车金色 ★
 - **车型分组**：汽车 / 摩托·两轮 / 飞行器 / 船艇，菜单自动归类
+- **实体预览（1.2.0）**：光标停在车名上，会在你右前方摆出这台车（无碰撞、冻结、车门锁死、开不走），看到的就是叫出来那台——改装和车漆一致；菜单里有一行开关，状态保存在 `scripts/CarShare/settings.txt`
+- **叫车按路网落位（1.2.0）**：优先落在 60 米内最近的可通车道路节点并顺着道路摆正车头，不再是"正前方 9 米"的盲放，避免落在屋顶、围栏后、水沟或半空；落点离你超过 8 米会提示距离
 - **船自动找水面**：400 米内螺旋搜索最近水面生成，不落陆地
 - **飞行器**：直升机与固定翼在前方 24 米、抬升 4 米生成后落地，避免砸头
 - **GPS 图标**：叫出的车在地图上全图可见，图标按车型（车 / 摩托 / 直升机 / 固定翼 / 船），颜色按车主；还车、回收、销毁、删记录、实体消失、handle 被复用，都会自动清掉
@@ -85,6 +88,9 @@ C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:library 
 6. 想把车收走但保留记录：`归还当前车`
 7. 只想删记录（车还留着开）：`删除记录…`
 8. 彻底不要了：`彻底删除（销毁车辆）…` → 再点一次确认
+9. 嫌预览碍事：菜单里 `车辆预览：开 / 关` 一行点一下即可，关了完全不生成实体车
+
+> 叫车落点找不到路（野外荒地、码头、跑道）时会退回"前方生成"，真落歪了不用手动挪：再叫一次同款，会自动回收旧实例并重新找位。
 
 ---
 
@@ -94,6 +100,8 @@ C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:library 
 - **船**：400 米内没有水面时不会生成（不会把船丢在陆地上）
 - **武器化载具的武器**（MK2 导弹、飞机干扰弹等）不是改装槽，存不住；能存的是改装槽与颜色
 - 车在未加载的远处区域时可能已被游戏回收，此时“独一份回收”会静默跳过
+- 实体预览是真实生成的载具（已关碰撞、冻结、锁门）：在闹市开着菜单站久了，周围刷出的交通车辆可能挤压它，动一下光标就会重刷
+- 路网节点在码头、机场跑道、野外土路比较稀疏，这些地方可能落到较远的路上（会在通知里给出距离）
 - 线上模式不支持，也不要在线上使用
 
 ---
@@ -108,6 +116,8 @@ v=<模型哈希>;p=<车牌>;...;o=<归属>;t=<入库时间>;cl=<车型大类>;mo
 
 `cl` 为 GTA 的 vehicle class：8/13 两轮，14 船，15/16 飞行器，其余汽车。
 
+`scripts/CarShare/settings.txt` 存 UI 开关（目前只有预览），一行 `preview=1` / `preview=0`。
+
 ---
 
 ## English
@@ -120,6 +130,9 @@ Press **F6** anywhere to store the car you're driving, spawn any stored car next
 - One instance worldwide: spawning a car reclaims any existing copy elsewhere
 - GPS blips on the map for every spawned car, colored per owner, iconed per vehicle class
 - Boats spawn on the nearest water surface within 400 m; aircraft spawn ahead and above
+- Cars spawn on the nearest drivable road node within 60 m, aligned to the road, instead of a blind "9 m ahead" spot
+- Live 3D preview: hovering a row spawns that very car next to you (no collision, frozen, locked, undriveable) with its saved mods and paint; toggle it in the menu, state kept in `scripts/CarShare/settings.txt`
+- Category submenus: cars are listed flat on F6; bikes, aircraft and boats live in submenus pinned at the top
 - Plain-text save file at `scripts/CarShare/garage.txt`
 
 Requires Script Hook V, ScriptHookVDotNet 3 (≥3.6) and LemonUI 2.0 (SHVDN3). **Story Mode only.**

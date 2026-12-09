@@ -76,6 +76,9 @@ public class CarShare : Script
     private NativeMenu mainMenu;
     private bool pendingRebuild = false;
     private CarRec pendingDestroy = null;
+    private Vehicle previewVeh = null;
+    private CarRec previewRec = null;
+    private bool previewOn = true;
 
     public CarShare()
     {
@@ -88,6 +91,7 @@ public class CarShare : Script
             dataFile = Path.Combine(dataDir, "garage.txt");
             Directory.CreateDirectory(dataDir);
             LoadCars();
+            LoadSettings();
         }
         catch (Exception ex) { Log("init: " + ex); }
 
@@ -98,6 +102,32 @@ public class CarShare : Script
         Tick += OnTick;
         Interval = 0;
         Log("CarShare 已加载，车辆数=" + cars.Count);
+    }
+
+    // ---------------- 设置 ----------------
+    private void LoadSettings()
+    {
+        try
+        {
+            string f = Path.Combine(dataDir, "settings.txt");
+            if (!File.Exists(f)) return;
+            foreach (string line in File.ReadAllLines(f, Encoding.UTF8))
+            {
+                string t = line.Trim();
+                if (t.StartsWith("preview=")) previewOn = (t.Substring(8).Trim() != "0");
+            }
+        }
+        catch { }
+    }
+
+    private void SaveSettings()
+    {
+        try
+        {
+            File.WriteAllText(Path.Combine(dataDir, "settings.txt"),
+                "preview=" + (previewOn ? "1" : "0") + "\r\n", new UTF8Encoding(false));
+        }
+        catch { }
     }
 
     private void Log(string s)
@@ -535,6 +565,95 @@ public class CarShare : Script
         pos = bestPos;
         return true;
     }
+    // ---------------- 找可通行路面 ----------------
+    private static bool FindRoadSpot(Vector3 from, float maxDist, out Vector3 pos, out float heading, out float dist)
+    {
+        pos = from; heading = 0f; dist = 0f;
+        try
+        {
+            OutputArgument pa = new OutputArgument();
+            OutputArgument ha = new OutputArgument();
+            bool ok = Function.Call<bool>(Hash.GET_CLOSEST_VEHICLE_NODE_WITH_HEADING,
+                from.X, from.Y, from.Z, pa, ha, 1, maxDist, 0f);
+            if (!ok) return false;
+            Vector3 p = pa.GetResult<Vector3>();
+            float h = ha.GetResult<float>();
+            if (p.X == 0f && p.Y == 0f) return false;
+            if (Math.Abs(p.Z - from.Z) > 25f) return false;
+            pos = p; heading = h; dist = p.DistanceTo(from);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    // ---------------- 车辆预览（悬停即显示实体车） ----------------
+    private void ShowPreview(CarRec r)
+    {
+        try
+        {
+            if (!previewOn || r == null) { HidePreview(); return; }
+            if (previewVeh != null && previewVeh.Exists() && previewRec == r) return;
+
+            HidePreview();
+            if (!Function.Call<bool>(Hash.IS_MODEL_VALID, r.Model)) return;
+
+            Ped p = Game.Player.Character;
+            if (p == null) return;
+
+            float dist = (r.Cls == 15 || r.Cls == 16) ? 14f : 6.5f;
+            Vector3 pos = p.Position + p.ForwardVector * dist + p.RightVector * 3.0f;
+            if (r.Cls == 15 || r.Cls == 16) pos += new Vector3(0, 0, 3f);
+
+            Function.Call(Hash.REQUEST_MODEL, r.Model);
+            Vehicle v = World.CreateVehicle(new Model(r.Model), pos, p.Heading + 180f);
+            if (v == null || !v.Exists()) return;
+
+            ReapplyAll(v, r);
+
+            Function.Call(Hash.SET_ENTITY_COLLISION, v, false, false);
+            Function.Call(Hash.FREEZE_ENTITY_POSITION, v, true);
+            Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, v, true, true);
+            Function.Call(Hash.SET_VEHICLE_UNDRIVEABLE, v, true);
+            Function.Call(Hash.SET_VEHICLE_DOORS_LOCKED, v, 2);
+            Function.Call(Hash.SET_VEHICLE_ENGINE_ON, v, false, false, false);
+
+            previewVeh = v;
+            previewRec = r;
+        }
+        catch (Exception ex) { Log("preview: " + ex.Message); }
+    }
+
+    private void HidePreview()
+    {
+        try
+        {
+            if (previewVeh != null && previewVeh.Exists())
+            {
+                Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, previewVeh, true, true);
+                previewVeh.Delete();
+            }
+        }
+        catch { }
+        previewVeh = null;
+        previewRec = null;
+    }
+
+    private void OnMenuSelection(object sender, SelectedEventArgs e)
+    {
+        try
+        {
+                if (!previewOn) { HidePreview(); return; }
+            if (mainMenu == null) return;
+            NativeMenu mn = sender as NativeMenu;
+            if (mn == null) return;
+            NativeItem sel = mn.SelectedItem;
+            CarRec r = (sel != null) ? (sel.Tag as CarRec) : null;
+            if (r != null) ShowPreview(r);
+            else HidePreview();
+        }
+        catch (Exception ex) { Log("selection: " + ex.Message); }
+    }
+
     // ---------------- 修复 ----------------
     private void RepairCurrent()
     {
@@ -739,9 +858,23 @@ public class CarShare : Script
             }
             else
             {
-                v = World.CreateVehicle(new Model(r.Model), spot, p.Heading);
+                // 优先落在最近的可通行路面：避免出现在屋顶、围栏后、水沟或半空
+                Vector3 road; float rHead; float rDist;
+                if (FindRoadSpot(p.Position, 60f, out road, out rHead, out rDist))
+                {
+                    v = World.CreateVehicle(new Model(r.Model), road + new Vector3(0, 0, 0.5f), rHead);
+                    if (v != null && v.Exists())
+                    {
+                        Function.Call(Hash.SET_VEHICLE_ON_GROUND_PROPERLY, v, 5.0f);
+                        if (rDist > 8f) Notify("~b~车位落在最近的路上，离你约 " + (int)rDist + " 米");
+                    }
+                }
                 if (v == null || !v.Exists())
-                    v = World.CreateVehicle(new Model(r.Model), p.Position + fwd * (dist + 6f), p.Heading);
+                {
+                    v = World.CreateVehicle(new Model(r.Model), spot, p.Heading);
+                    if (v == null || !v.Exists())
+                        v = World.CreateVehicle(new Model(r.Model), p.Position + fwd * (dist + 6f), p.Heading);
+                }
             }
             if (v == null || !v.Exists()) { Notify("~r~附近没有空位"); return; }
 
@@ -889,6 +1022,41 @@ public class CarShare : Script
                 mainMenu.Add(new NativeSeparatorItem());
             }
 
+            List<CarRec> orderedAll = Ordered();
+            List<CarRec> listCar = new List<CarRec>();
+            List<CarRec> listBike = new List<CarRec>();
+            List<CarRec> listAir = new List<CarRec>();
+            List<CarRec> listBoat = new List<CarRec>();
+            foreach (CarRec r0 in orderedAll)
+            {
+                switch (CatOf(r0.Cls))
+                {
+                    case 1: listBike.Add(r0); break;
+                    case 2: listAir.Add(r0); break;
+                    case 3: listBoat.Add(r0); break;
+                    default: listCar.Add(r0); break;
+                }
+            }
+
+            // 分类入口：放最上面，点开才看具体车
+            bool anyCat = false;
+            if (listBike.Count > 0)
+            {
+                mainMenu.Add(MakeCatMenu(mainMenu, "摩托 / 两轮", listBike, curModel, curPlate, inCar));
+                anyCat = true;
+            }
+            if (listAir.Count > 0)
+            {
+                mainMenu.Add(MakeCatMenu(mainMenu, "飞行器", listAir, curModel, curPlate, inCar));
+                anyCat = true;
+            }
+            if (listBoat.Count > 0)
+            {
+                mainMenu.Add(MakeCatMenu(mainMenu, "船艇", listBoat, curModel, curPlate, inCar));
+                anyCat = true;
+            }
+            if (anyCat) mainMenu.Add(new NativeSeparatorItem());
+
             // 坐在车上就永远有一行"存 / 更新"，并显示菜单实时识别到的数值，方便核对该存什么
             if (inCar && curV != null)
             {
@@ -922,59 +1090,11 @@ public class CarShare : Script
 
             if (cars.Count == 0)
                 mainMenu.Add(new NativeItem("车库是空的", "坐进一辆车，菜单里会出现「存入当前车」"));
-
-            int idx = 0;
-            string curGroup = null;
-            foreach (CarRec r in Ordered())
+            int k = 0;
+            foreach (CarRec rec in listCar)
             {
-                CarRec rec = r;
-                idx++;
-
-                string g = GroupOf(rec.Cls);
-                if (g != curGroup)
-                {
-                    curGroup = g;
-                    mainMenu.Add(new NativeSeparatorItem());
-                    NativeItem head = new NativeItem(g, "");
-                    head.Enabled = false;
-                    mainMenu.Add(head);
-                }
-
-                bool isCur = curV != null && curPlate.Length > 0 && rec.Model == curModel && rec.Plate == curPlate;
-
-                string alt = rec.Plate.Length > 0 ? rec.Plate : "";
-                string tag = ShortOwner(rec.Owner);
-                if (tag.Length > 0) alt = (alt.Length > 0 ? alt + "  ·  " : "") + tag;
-                if (OnRoad(rec)) alt = (alt.Length > 0 ? alt + "  ·  " : "") + "在路上";
-                if (isCur) alt = "★  " + alt;
-
-                string desc = RowDesc(rec);
-                if (isCur) desc += "　　回车＝更新本车记录（不换车）";
-                else if (inCar) desc += "　　回车＝存下现在的车，换上这台";
-                else desc += "　　回车＝叫到身边";
-
-                NativeItem it = new NativeItem(string.Format("{0:00}  {1}", idx, NameOf(rec)), desc, alt);
-                try
-                {
-                    if (isCur)
-                    {
-                        it.Colors.TitleNormal = Color.FromArgb(255, 240, 200);
-                        it.Colors.TitleHovered = Color.White;
-                    }
-                    else
-                    {
-                        it.Colors.TitleNormal = OwnerColor(rec.Owner);
-                        it.Colors.TitleHovered = Color.White;
-                    }
-                }
-                catch { }
-                it.Activated += delegate
-                {
-                    mainMenu.Visible = false;
-                    SwitchTo(rec);
-                    pendingRebuild = true;
-                };
-                mainMenu.Add(it);
+                k++;
+                mainMenu.Add(MakeCarRow(mainMenu, rec, k, curModel, curPlate, inCar));
             }
 
             if (cars.Count > 0)
@@ -1019,6 +1139,18 @@ public class CarShare : Script
                 mainMenu.Add(new NativeSubmenuItem(mainMenu, destroy, "彻底删除（销毁车辆）…"));
             }
 
+            NativeItem pvTog = new NativeItem("车辆预览：" + (previewOn ? "开" : "关"),
+                "开＝光标停在车名上时，在你右前方摆出这台实体车（无碰撞、车门锁死、开不走）；关＝完全不生成");
+            pvTog.Activated += delegate
+            {
+                previewOn = !previewOn;
+                HidePreview();
+                SaveSettings();
+                pendingRebuild = true;
+                Notify(previewOn ? "~g~预览已开启" : "~y~预览已关闭");
+            };
+            mainMenu.Add(pvTog);
+
             NativeItem reload = new NativeItem("重新读取车库文件", "改过 garage.txt 之后点这里");
             reload.Activated += delegate
             {
@@ -1028,11 +1160,75 @@ public class CarShare : Script
             };
             mainMenu.Add(reload);
 
+            mainMenu.SelectedIndexChanged += OnMenuSelection;
+
+
             pool.Add(mainMenu);
             if (wasVisible) { mainMenu.Visible = true; mainMenu.SelectedIndex = 0; }
             Log("menu built, cars=" + cars.Count);
         }
         catch (Exception ex) { Log("buildMenus: " + ex); }
+    }
+
+    // 大类：0 汽车 1 摩托 2 飞行器 3 船艇
+    private static int CatOf(int cls)
+    {
+        if (cls == 8 || cls == 13) return 1;
+        if (cls == 14) return 3;
+        if (cls == 15 || cls == 16) return 2;
+        return 0;
+    }
+
+    private NativeItem MakeCarRow(NativeMenu owner, CarRec rec, int idx, int curModel, string curPlate, bool inCar)
+    {
+        bool isCur = curPlate != null && curPlate.Length > 0 && rec.Model == curModel && rec.Plate == curPlate;
+
+        string alt = rec.Plate.Length > 0 ? rec.Plate : "";
+        string tag = ShortOwner(rec.Owner);
+        if (tag.Length > 0) alt = (alt.Length > 0 ? alt + "  ·  " : "") + tag;
+        if (OnRoad(rec)) alt = (alt.Length > 0 ? alt + "  ·  " : "") + "在路上";
+        if (isCur) alt = "★  " + alt;
+
+        string desc = RowDesc(rec);
+        if (isCur) desc += "　　回车＝更新本车记录（不换车）";
+        else if (inCar) desc += "　　回车＝存下现在的车，换上这台";
+        else desc += "　　回车＝叫到身边";
+
+        NativeItem it = new NativeItem(string.Format("{0:00}  {1}", idx, NameOf(rec)), desc, alt);
+        it.Tag = rec;
+        try
+        {
+            it.Colors.TitleNormal = isCur ? Color.FromArgb(255, 240, 200) : OwnerColor(rec.Owner);
+            it.Colors.TitleHovered = Color.White;
+        }
+        catch { }
+
+        NativeMenu own = owner;
+        CarRec picked = rec;
+        it.Activated += delegate
+        {
+            own.Visible = false;
+            if (mainMenu != null) mainMenu.Visible = false;
+            SwitchTo(picked);
+            pendingRebuild = true;
+        };
+        return it;
+    }
+
+    private NativeItem MakeCatMenu(NativeMenu parent, string title, List<CarRec> list, int curModel, string curPlate, bool inCar)
+    {
+        NativeMenu sub = new NativeMenu(title, list.Count + " 台");
+        sub.MaxItems = 11;
+        sub.ItemCount = CountVisibility.Always;
+        int i = 0;
+        foreach (CarRec rec in list)
+        {
+            i++;
+            sub.Add(MakeCarRow(sub, rec, i, curModel, curPlate, inCar));
+        }
+        sub.SelectedIndexChanged += OnMenuSelection;
+        pool.Add(sub);
+        return new NativeSubmenuItem(parent, sub, title + "（" + list.Count + "）");
     }
 
     private static string RowTitle(int i, CarRec r)
@@ -1118,6 +1314,8 @@ public class CarShare : Script
                     pendingPaint.RemoveAt(i);
                 }
             }
+
+            if (previewVeh != null && (mainMenu == null || !mainMenu.Visible)) HidePreview();
 
             if (mainMenu != null && mainMenu.Visible)
             {
