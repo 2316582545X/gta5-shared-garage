@@ -1,0 +1,19 @@
+# 编译产物
+dist/
+*.dll
+*.pdb
+*.log
+
+# 本地存档与个人数据
+garage.txt
+scripts/
+
+# 第三方二进制（LemonUI 请自行下载）
+LemonUI.SHVDN3.dll
+LemonUI*.dll
+
+# 编辑器 / 系统
+.vs/
+*.user
+Thumbs.db
+desktop.ini
