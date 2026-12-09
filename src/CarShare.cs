@@ -66,12 +66,16 @@ public class CarShare : Script
     private readonly List<CarRec> cars = new List<CarRec>();
     private readonly List<int> spawned = new List<int>();
     private readonly Dictionary<string, int> active = new Dictionary<string, int>();
+    private readonly Dictionary<int, BlipRec> blips = new Dictionary<int, BlipRec>();
+    private int lastBlipSync = 0;
     private readonly List<PaintJob> pendingPaint = new List<PaintJob>();
+    private readonly List<PaintJob> pendingApply = new List<PaintJob>();
     private string dataDir = "";
     private string dataFile = "";
     private ObjectPool pool;
     private NativeMenu mainMenu;
     private bool pendingRebuild = false;
+    private CarRec pendingDestroy = null;
 
     public CarShare()
     {
@@ -123,10 +127,28 @@ public class CarShare : Script
 
     private static string ShortOwner(string owner)
     {
-        if (owner == "麦克" || owner == "麦") return "麦";
-        if (owner == "富兰克林" || owner == "富") return "富";
-        if (owner == "崔佛" || owner == "崔") return "崔";
+        if (owner == "麦克" || owner == "麦" || owner == "M") return "M";
+        if (owner == "富兰克林" || owner == "富" || owner == "F") return "F";
+        if (owner == "崔佛" || owner == "崔" || owner == "T") return "T";
         return "";
+    }
+
+    private static Color OwnerColor(string owner)
+    {
+        string t = ShortOwner(owner);
+        if (t == "M") return Color.FromArgb(120, 175, 255);   // 麦克：蓝
+        if (t == "F") return Color.FromArgb(140, 225, 150);   // 富兰克林：绿
+        if (t == "T") return Color.FromArgb(255, 175, 110);   // 崔佛：橙
+        return Color.FromArgb(230, 230, 230);
+    }
+
+    private static BlipColor OwnerBlipColor(string owner)
+    {
+        string t = ShortOwner(owner);
+        if (t == "M") return BlipColor.Michael;
+        if (t == "F") return BlipColor.Franklin;
+        if (t == "T") return BlipColor.Trevor;
+        return BlipColor.White;
     }
 
     private static string NameOfModel(int model)
@@ -306,7 +328,7 @@ public class CarShare : Script
     }
 
     // ---------------- 采集 ----------------
-    private CarRec Capture(Vehicle v)
+    private CarRec Capture(Vehicle v, bool quiet = false)
     {
         CarRec r = new CarRec();
         r.Model = v.Model.Hash;
@@ -379,9 +401,9 @@ public class CarShare : Script
         r.Owner = OwnerName();
         r.DispName = NameOfModel(r.Model);
         r.Time = DateTime.Now.ToString("MM-dd HH:mm");
-        Log("capture colors pc=" + r.PrimColor + " sc=" + r.SecColor + " pe=" + r.PearlColor
+        if (!quiet) Log("capture colors pc=" + r.PrimColor + " sc=" + r.SecColor + " pe=" + r.PearlColor
             + " rc=" + r.RimColor + " cust1=" + r.Cust1 + " rgb1=" + r.R1 + "," + r.G1 + "," + r.B1
-            + " cust2=" + r.Cust2 + " rgb2=" + r.R2 + "," + r.G2 + "," + r.B2 + " mods=" + r.Mods);
+            + " cust2=" + r.Cust2 + " rgb2=" + r.R2 + "," + r.G2 + "," + r.B2 + " mods=" + ModDump(r));
         return r;
     }
 
@@ -459,6 +481,18 @@ public class CarShare : Script
         }
     }
 
+    private static string ModDump(CarRec r)
+    {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < ModCount; i++)
+        {
+            if (r.ModIdx[i] < 0) continue;
+            if (sb.Length > 0) sb.Append(',');
+            sb.Append(i).Append(':').Append(r.ModIdx[i]);
+        }
+        return sb.Length > 0 ? sb.ToString() : "none";
+    }
+
     private static string NameOf(CarRec r)
     {
         return string.IsNullOrEmpty(r.DispName) ? ("车型 " + r.Model) : r.DispName;
@@ -501,6 +535,157 @@ public class CarShare : Script
         pos = bestPos;
         return true;
     }
+    // ---------------- 修复 ----------------
+    private void RepairCurrent()
+    {
+        try
+        {
+            Ped p = Game.Player.Character;
+            if (p == null || !p.IsInVehicle()) { Notify("~y~先坐进要修的车里"); return; }
+            Vehicle v = p.CurrentVehicle;
+
+            Function.Call(Hash.SET_VEHICLE_FIXED, v);
+            Function.Call(Hash.SET_VEHICLE_BODY_HEALTH, v, 1000.0f);
+            Function.Call(Hash.SET_VEHICLE_ENGINE_HEALTH, v, 1000.0f);
+            Function.Call(Hash.SET_VEHICLE_PETROL_TANK_HEALTH, v, 1000.0f);
+            Function.Call(Hash.SET_VEHICLE_DIRT_LEVEL, v, 0.0f);
+            Function.Call(Hash.SET_VEHICLE_UNDRIVEABLE, v, false);
+            Function.Call(Hash.SET_VEHICLE_ENGINE_ON, v, true, true, false);
+
+            Notify("~g~已修好：车况、引擎、油箱满，车身不脏");
+            Log("repair ok");
+        }
+        catch (Exception ex)
+        {
+            Notify("~r~修复失败：" + ex.Message);
+            Log("repair error: " + ex);
+        }
+    }
+
+    // ---------------- 彻底销毁 ----------------
+    // 记录 + 世界实体 + 地图图标，一起清掉
+    private void DestroyCar(CarRec r)
+    {
+        try
+        {
+            if (r == null) return;
+            string name = NameOf(r) + " " + r.Plate;
+
+            // 1) 清图标 + 删实体
+            int h;
+            if (active.TryGetValue(KeyOf(r.Model, r.Plate), out h))
+            {
+                RemoveBlip(h);
+                try
+                {
+                    if (Function.Call<bool>(Hash.DOES_ENTITY_EXIST, h))
+                    {
+                        Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, h, true, true);
+                        Entity e = Entity.FromHandle(h);
+                        if (e != null && e.Exists()) e.Delete();
+                    }
+                }
+                catch { }
+                active.Remove(KeyOf(r.Model, r.Plate));
+                spawned.Remove(h);
+            }
+
+            // 2) 清记录
+            cars.Remove(r);
+            SaveCars();
+            pendingRebuild = true;
+
+            Notify("~r~已销毁：" + name + "（记录和车都没了）");
+            Log("destroy " + name);
+        }
+        catch (Exception ex)
+        {
+            Notify("~r~销毁失败：" + ex.Message);
+            Log("destroy error: " + ex);
+        }
+    }
+
+    // ---------------- 地图图标 ----------------
+    private static BlipSprite SpriteFor(int cls)
+    {
+        if (cls == 8 || cls == 13) return BlipSprite.PersonalVehicleBike;   // 摩托 / 自行车
+        if (cls == 14) return BlipSprite.Boat;
+        if (cls == 15) return BlipSprite.Helicopter;
+        if (cls == 16) return BlipSprite.Plane;
+        return BlipSprite.PersonalVehicleCar;
+    }
+
+    private class BlipRec
+    {
+        public Blip B;
+        public int Model;
+        public string Plate = "";
+        public string Label = "";
+    }
+
+    private void AddBlip(Vehicle v, CarRec r)
+    {
+        try
+        {
+            if (v == null || !v.Exists()) return;
+            RemoveBlip(v.Handle);
+
+            Blip b = World.CreateBlip(v.Position);
+            if (b == null) return;
+
+            int id = Ordered().IndexOf(r) + 1;
+            string label = (id > 0 ? id.ToString("00") + " " : "") + NameOf(r) + "  " + ShortOwner(r.Owner);
+
+            b.Sprite = SpriteFor(r.Cls);
+            b.Color = OwnerBlipColor(r.Owner);
+            b.Name = label;
+            b.IsShortRange = false;                      // 全图都能看见
+            b.DisplayType = BlipDisplayType.BothMapSelectable;
+            b.Scale = 0.85f;
+
+            blips[v.Handle] = new BlipRec { B = b, Model = r.Model, Plate = r.Plate, Label = label };
+            Log("blip add " + NameOf(r) + " " + r.Plate + " handle=" + v.Handle);
+        }
+        catch (Exception ex) { Log("blip add error: " + ex.Message); }
+    }
+
+    // 还车 / 回收 / 删记录统一走这里，保证图标一定消失
+    private void RemoveBlip(int handle)
+    {
+        BlipRec rec;
+        if (!blips.TryGetValue(handle, out rec)) return;
+        try { if (rec.B != null && rec.B.Exists()) rec.B.Delete(); } catch { }
+        blips.Remove(handle);
+        Log("blip remove handle=" + handle);
+    }
+
+    // 兜底校验：图标对应的实体必须还是同一台车（型号对得上），否则一律删掉
+    private void SyncBlips()
+    {
+        try
+        {
+            List<int> dead = new List<int>();
+            foreach (KeyValuePair<int, BlipRec> kv in blips)
+            {
+                bool alive = false;
+                try { alive = Function.Call<bool>(Hash.DOES_ENTITY_EXIST, kv.Key); } catch { }
+                if (!alive) { dead.Add(kv.Key); continue; }
+
+                try
+                {
+                    int model = Function.Call<int>(Hash.GET_ENTITY_MODEL, kv.Key);
+                    if (model != kv.Value.Model) { dead.Add(kv.Key); continue; }   // 句柄被回收给了别的车
+
+                    Entity e = Entity.FromHandle(kv.Key);
+                    if (e == null || !e.Exists()) { dead.Add(kv.Key); continue; }
+                    kv.Value.B.Position = e.Position;
+                }
+                catch { dead.Add(kv.Key); }
+            }
+            foreach (int h in dead) RemoveBlip(h);
+        }
+        catch (Exception ex) { Log("blip sync: " + ex.Message); }
+    }
 
     // 把散落在世界里的同款车（比如麦克正开着的那台）收回来，保证世界上只有一台
     private void ReclaimExisting(CarRec r)
@@ -520,6 +705,7 @@ public class CarShare : Script
 
             Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, old, true, true);
             e.Delete();
+            RemoveBlip(old);
             active.Remove(key);
             spawned.Remove(old);
             Notify("~y~" + NameOf(r) + " " + r.Plate + " 之前在别处，已收回");
@@ -560,70 +746,13 @@ public class CarShare : Script
             if (v == null || !v.Exists()) { Notify("~r~附近没有空位"); return; }
 
             if (r.Cls != 14) Function.Call(Hash.SET_VEHICLE_ON_GROUND_PROPERLY, v, 5.0f);
-            VehicleModCollection m = v.Mods;
-
-            // 1) 先装套件，再干别的（套件必须在改装之前）
-            try { m.InstallModKit(); } catch { }
-            m.WheelType = (VehicleWheelType)r.WheelType;
-
-            // 2) 改装槽
-            for (int i = 0; i < ModCount; i++)
-            {
-                if (r.ModIdx[i] < 0) continue;
-                VehicleModType t = (VehicleModType)i;
-                try
-                {
-                    if (!m.Contains(t)) continue;
-                    VehicleMod mod = m[t];
-                    mod.Index = r.ModIdx[i];
-                    if (r.ModVar[i] == 1) mod.Variation = true;
-                }
-                catch { }
-            }
-
-            // 3) 开关类改装
-            foreach (VehicleToggleModType tt in Enum.GetValues(typeof(VehicleToggleModType)))
-            {
-                bool on = (r.Toggles & (1 << (int)tt)) != 0;
-                try { m[tt].IsInstalled = on; } catch { }
-            }
-
-            // 4) 车窗 / 涂装 / 胎烟 / 氖光 / 附加件
-            m.WindowTint = (VehicleWindowTint)r.Tint;
-            if (r.Livery >= 0) { try { m.Livery = r.Livery; } catch { } }
-            m.TireSmokeColor = Color.FromArgb(r.SR, r.SG, r.SB);
-            m.NeonLightsColor = Color.FromArgb(r.NR, r.NG, r.NB);
-            m.SetNeonLightsOn(VehicleNeonLight.Left, r.NeonOn);
-            m.SetNeonLightsOn(VehicleNeonLight.Right, r.NeonOn);
-            m.SetNeonLightsOn(VehicleNeonLight.Front, r.NeonOn);
-            m.SetNeonLightsOn(VehicleNeonLight.Back, r.NeonOn);
-
-            for (int i = 0; i < 14; i++)
-            {
-                if ((r.ExtraOff & (1 << i)) != 0) Function.Call(Hash.SET_VEHICLE_EXTRA, v, i, true);
-            }
-
-            // 5) 车牌 / 车况
-            if (!string.IsNullOrEmpty(r.Plate))
-            {
-                try
-                {
-                    m.LicensePlateStyle = (LicensePlateStyle)r.PlateStyle;
-                    m.LicensePlate = r.Plate;
-                }
-                catch { }
-            }
-            if (r.Dirt >= 0) v.DirtLevel = r.Dirt;
-            Function.Call(Hash.SET_VEHICLE_FIXED, v);
-            if (r.BodyHealth > 0f) v.BodyHealth = r.BodyHealth;
-            Function.Call(Hash.SET_VEHICLE_ENGINE_ON, v, true, true, false);
-
-            // 6) 颜色放最后写，避免被套件/修复刷掉
-            ApplyColors(v, r);
+            ReapplyAll(v, r);
+            pendingApply.Add(new PaintJob { V = v, Rec = r });   // 下一帧再套一次，防止 GTA 吞掉改装
             if (r.Cust1 || r.Cust2) pendingPaint.Add(new PaintJob { V = v, Rec = r });
 
             spawned.Add(v.Handle);
             active[KeyOf(r.Model, r.Plate)] = v.Handle;
+            AddBlip(v, r);
             Notify("~g~已叫出：" + NameOf(r) + "  " + r.Plate + "（原属 " + ShortOwner(r.Owner) + "，改装 " + r.Mods + " 项）");
             Log("call " + NameOf(r) + " " + r.Plate + " mods=" + r.Mods + " pc=" + r.PrimColor + " cust1=" + r.Cust1);
         }
@@ -674,6 +803,7 @@ public class CarShare : Script
 
             Vector3 outPos = v.Position + v.RightVector * -2.2f;
             p.Position = outPos;
+            RemoveBlip(v.Handle);
             spawned.Remove(v.Handle);
             string plate = "";
             try { plate = v.Mods.LicensePlate; } catch { }
@@ -708,12 +838,12 @@ public class CarShare : Script
             foreach (CarRec r0 in cars)
             {
                 string tg = ShortOwner(r0.Owner);
-                if (tg == "麦") cM++; else if (tg == "富") cF++; else if (tg == "崔") cT++;
+                if (tg == "M") cM++; else if (tg == "F") cF++; else if (tg == "T") cT++;
             }
             string sub = "共 " + cars.Count + " 台";
-            if (cM > 0) sub += " · 麦 " + cM;
-            if (cF > 0) sub += " · 富 " + cF;
-            if (cT > 0) sub += " · 崔 " + cT;
+            if (cM > 0) sub += " · M " + cM;
+            if (cF > 0) sub += " · F " + cF;
+            if (cT > 0) sub += " · T " + cT;
             mainMenu = new NativeMenu("共享车库", sub);
             mainMenu.ItemCount = CountVisibility.Always;
             mainMenu.MaxItems = 11;
@@ -733,10 +863,47 @@ public class CarShare : Script
             foreach (CarRec r0 in cars)
                 if (curPlate.Length > 0 && r0.Model == curModel && r0.Plate == curPlate) { curInLib = true; break; }
 
-            // 只有"车上这台还没在库里"时才需要单独一个存入项；已在库里就点列表里带 ★ 的那条更新
-            if (inCar && !curInLib)
+            // 销毁确认：先让用户再按一次，避免误删
+            if (pendingDestroy != null)
             {
-                NativeItem save = new NativeItem("存入当前车（新车入库）", "把现在开的车连同改装、颜色一起存进共享车库");
+                CarRec pd = pendingDestroy;
+                NativeItem confirm = new NativeItem("⚠ 确认销毁：" + RowTitle(0, pd).Substring(3) + "  " + pd.Plate,
+                    "回车＝彻底删除：车库记录 + 世界上这台车 + 地图图标，不可恢复");
+                confirm.Activated += delegate
+                {
+                    pendingDestroy = null;
+                    DestroyCar(pd);
+                    pendingRebuild = true;
+                };
+                mainMenu.Add(confirm);
+
+                NativeItem cancel = new NativeItem("取消销毁", "什么都不做，回到列表");
+                cancel.Activated += delegate
+                {
+                    pendingDestroy = null;
+                    pendingRebuild = true;
+                    Notify("~g~已取消");
+                };
+                mainMenu.Add(cancel);
+
+                mainMenu.Add(new NativeSeparatorItem());
+            }
+
+            // 坐在车上就永远有一行"存 / 更新"，并显示菜单实时识别到的数值，方便核对该存什么
+            if (inCar && curV != null)
+            {
+                string probe;
+                try
+                {
+                    CarRec pv = Capture(curV, true);
+                    probe = "识别到：改装 " + pv.Mods + " 项 [" + ModDump(pv) + "]"
+                        + " · 主漆 " + pv.PrimColor + (pv.Cust1 ? "(自定义)" : "")
+                        + " · 副漆 " + pv.SecColor + (pv.Cust2 ? "(自定义)" : "")
+                        + " · 车牌 " + pv.Plate;
+                }
+                catch (Exception ex) { probe = "识别失败：" + ex.Message; }
+
+                NativeItem save = new NativeItem(curInLib ? "更新当前车记录" : "存入当前车（新车入库）", probe);
                 save.Activated += delegate { StoreCurrent(); pendingRebuild = true; };
                 mainMenu.Add(save);
             }
@@ -745,6 +912,11 @@ public class CarShare : Script
             giveBack.Enabled = inCar;
             giveBack.Activated += delegate { ReturnCurrent(); pendingRebuild = true; };
             mainMenu.Add(giveBack);
+
+            NativeItem repair = new NativeItem("修复当前车", inCar ? "整车修好、清干净、油加满，不用跑改装店" : "先坐进一辆车");
+            repair.Enabled = inCar;
+            repair.Activated += delegate { RepairCurrent(); pendingRebuild = true; };
+            mainMenu.Add(repair);
 
             mainMenu.Add(new NativeSeparatorItem());
 
@@ -782,15 +954,20 @@ public class CarShare : Script
                 else desc += "　　回车＝叫到身边";
 
                 NativeItem it = new NativeItem(string.Format("{0:00}  {1}", idx, NameOf(rec)), desc, alt);
-                if (isCur)
+                try
                 {
-                    try
+                    if (isCur)
                     {
                         it.Colors.TitleNormal = Color.FromArgb(255, 240, 200);
-                        it.Colors.TitleHovered = Color.FromArgb(255, 255, 255);
+                        it.Colors.TitleHovered = Color.White;
                     }
-                    catch { }
+                    else
+                    {
+                        it.Colors.TitleNormal = OwnerColor(rec.Owner);
+                        it.Colors.TitleHovered = Color.White;
+                    }
                 }
+                catch { }
                 it.Activated += delegate
                 {
                     mainMenu.Visible = false;
@@ -813,6 +990,8 @@ public class CarShare : Script
                     NativeItem delItem = new NativeItem(title, RowDesc(rec), rec.Plate);
                     delItem.Activated += delegate
                     {
+                        int h;
+                        if (active.TryGetValue(KeyOf(rec.Model, rec.Plate), out h)) RemoveBlip(h);
                         cars.Remove(rec);
                         SaveCars();
                         pendingRebuild = true;
@@ -821,6 +1000,23 @@ public class CarShare : Script
                     manage.Add(delItem);
                 }
                 mainMenu.Add(new NativeSubmenuItem(mainMenu, manage, "删除记录…"));
+
+                NativeMenu destroy = new NativeMenu("彻底删除", "记录和这台车一起消失，不可恢复");
+                int xix = 0;
+                foreach (CarRec r in Ordered())
+                {
+                    CarRec rec = r;
+                    xix++;
+                    NativeItem di = new NativeItem(RowTitle(xix, rec), RowDesc(rec), rec.Plate);
+                    di.Activated += delegate
+                    {
+                        pendingDestroy = rec;
+                        pendingRebuild = true;
+                        Notify("~y~再按一次「确认销毁」才会删除");
+                    };
+                    destroy.Add(di);
+                }
+                mainMenu.Add(new NativeSubmenuItem(mainMenu, destroy, "彻底删除（销毁车辆）…"));
             }
 
             NativeItem reload = new NativeItem("重新读取车库文件", "改过 garage.txt 之后点这里");
@@ -935,10 +1131,99 @@ public class CarShare : Script
                 Game.DisableControlThisFrame(GTA.Control.PhoneOption);
                 Game.DisableControlThisFrame(GTA.Control.CharacterWheel);
             }
+            if (Game.GameTime - lastBlipSync > 500)
+            {
+                lastBlipSync = Game.GameTime;
+                SyncBlips();
+            }
+
+            if (pendingApply.Count > 0)
+            {
+                for (int i = pendingApply.Count - 1; i >= 0; i--)
+                {
+                    PaintJob pj = pendingApply[i];
+                    if (pj != null && pj.V != null && pj.V.Exists()) ReapplyAll(pj.V, pj.Rec);
+                    pendingApply.RemoveAt(i);
+                }
+            }
+
 
             if (pool != null) pool.Process();
         }
         catch (Exception ex) { Log("tick: " + ex.Message); }
     }
 
+
+    // 把记录完整套到一台车身上（可重复调用，用于下一帧补救）
+    private void ReapplyAll(Vehicle v, CarRec r)
+    {
+        try
+        {
+            VehicleModCollection m = v.Mods;
+
+            // 1) 先装套件，再干别的（套件必须在改装之前）
+            try { m.InstallModKit(); } catch { }
+            m.WheelType = (VehicleWheelType)r.WheelType;
+
+            // 2) 改装槽
+            for (int i = 0; i < ModCount; i++)
+            {
+                if (r.ModIdx[i] < 0) continue;
+                VehicleModType t = (VehicleModType)i;
+                try
+                {
+                    if (!m.Contains(t)) continue;
+                    VehicleMod mod = m[t];
+                    mod.Index = r.ModIdx[i];
+                    if (r.ModVar[i] == 1) mod.Variation = true;
+                }
+                catch { }
+            }
+
+            // 3) 开关类改装
+            foreach (VehicleToggleModType tt in Enum.GetValues(typeof(VehicleToggleModType)))
+            {
+                bool on = (r.Toggles & (1 << (int)tt)) != 0;
+                try { m[tt].IsInstalled = on; } catch { }
+            }
+
+            // 4) 车窗 / 涂装 / 胎烟 / 氖光 / 附加件
+            m.WindowTint = (VehicleWindowTint)r.Tint;
+            if (r.Livery >= 0) { try { m.Livery = r.Livery; } catch { } }
+            m.TireSmokeColor = Color.FromArgb(r.SR, r.SG, r.SB);
+            m.NeonLightsColor = Color.FromArgb(r.NR, r.NG, r.NB);
+            m.SetNeonLightsOn(VehicleNeonLight.Left, r.NeonOn);
+            m.SetNeonLightsOn(VehicleNeonLight.Right, r.NeonOn);
+            m.SetNeonLightsOn(VehicleNeonLight.Front, r.NeonOn);
+            m.SetNeonLightsOn(VehicleNeonLight.Back, r.NeonOn);
+
+            for (int i = 0; i < 14; i++)
+            {
+                if ((r.ExtraOff & (1 << i)) != 0) Function.Call(Hash.SET_VEHICLE_EXTRA, v, i, true);
+            }
+
+            // 5) 车牌 / 车况
+            if (!string.IsNullOrEmpty(r.Plate))
+            {
+                try
+                {
+                    m.LicensePlateStyle = (LicensePlateStyle)r.PlateStyle;
+                    m.LicensePlate = r.Plate;
+                }
+                catch { }
+            }
+            // 车库出来的车一律是修好的：整车修复、不脏、油满
+            Function.Call(Hash.SET_VEHICLE_FIXED, v);
+            Function.Call(Hash.SET_VEHICLE_BODY_HEALTH, v, 1000.0f);
+            Function.Call(Hash.SET_VEHICLE_ENGINE_HEALTH, v, 1000.0f);
+            Function.Call(Hash.SET_VEHICLE_PETROL_TANK_HEALTH, v, 1000.0f);
+            Function.Call(Hash.SET_VEHICLE_DIRT_LEVEL, v, 0.0f);
+            Function.Call(Hash.SET_VEHICLE_UNDRIVEABLE, v, false);
+            Function.Call(Hash.SET_VEHICLE_ENGINE_ON, v, true, true, false);
+
+            // 6) 颜色放最后写，避免被套件/修复刷掉
+            ApplyColors(v, r);
+        }
+        catch (Exception ex) { Log("reapply: " + ex.Message); }
+    }
 }
