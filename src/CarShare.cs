@@ -87,6 +87,10 @@ public class CarShare : Script
     private string brandFilter = "";  // view=5 时正在看的品牌
     private int navLockUntil = 0;  // 刚打开/切换视图时短暂锁住方向输入，避免开菜单就跳到最底下
     private bool menuWasVisible = false;             // 上一帧菜单是否开着（给 B / 右键返回用）
+    // 展示页的开关状态只记在菜单里，不去读 native（Enhanced 上读引擎/车灯/敞篷状态会崩）
+    private readonly Dictionary<int, bool> stEng = new Dictionary<int, bool>();
+    private readonly Dictionary<int, bool> stLit = new Dictionary<int, bool>();
+    private readonly Dictionary<int, bool> stRoof = new Dictionary<int, bool>();
 
     // ---------------- 手柄触发 ----------------
     // 十字键在原版全被占用（上=电话、下=角色轮盘、左右=电台），拿它当开关会连菜单导航一起顶掉；
@@ -1254,6 +1258,22 @@ public class CarShare : Script
                     }
                     catch (Exception ex) { probe = "识别失败：" + ex.Message; }
 
+                    // 每次打开这页都补一次套件（只写不改），再把尾翼/引擎/刹车的可选件数读出来做体检
+                    try { curV.Mods.InstallModKit(); } catch { }
+                    string kitProbe = "";
+                    try
+                    {
+                        VehicleModCollection vm = curV.Mods;
+                        int sp = 0, en = 0, br = 0;
+                        if (vm.Contains(VehicleModType.Spoilers)) sp = vm[VehicleModType.Spoilers].Count;
+                        if (vm.Contains(VehicleModType.Engine)) en = vm[VehicleModType.Engine].Count;
+                        if (vm.Contains(VehicleModType.Brakes)) br = vm[VehicleModType.Brakes].Count;
+                        kitProbe = " · 可选件 尾翼" + sp + " / 引擎" + en + " / 刹车" + br;
+                        Log("kit probe " + curV.Model.Hash + "/" + curV.Mods.LicensePlate + ": spoiler=" + sp + " engine=" + en + " brake=" + br);
+                    }
+                    catch (Exception ex) { kitProbe = " · 可选件读取失败"; Log("kit probe err: " + ex.Message); }
+                    probe += kitProbe;
+
                     bool favNow = curRec != null && curRec.Fav == 1;
                     NativeItem favIt = new NativeItem(favNow ? "★ 取消收藏本车" : "☆ 收藏本车（进「收藏车辆」页）",
                         curRec != null ? "收藏的车只出现在主菜单的「收藏车辆」里，不再混进普通列表" : "先坐进一台已入库的车");
@@ -1366,8 +1386,7 @@ public class CarShare : Script
                     parts.Activated += delegate { view = 10; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
                     mainMenu.Add(parts);
 
-                    bool engOn = false;
-                    try { engOn = Function.Call<bool>(Hash.GET_IS_VEHICLE_ENGINE_RUNNING, veh); } catch { }
+                    bool engOn = St(stEng, veh, true);     // 不做 native 读取，只看菜单里记的状态
                     NativeItem eng = new NativeItem(engOn ? "引擎：熄火（当前 着车）" : "引擎：打着（当前 熄火）",
                         "原地着车可以听声、看排气；下车前记得熄火");
                     eng.Activated += delegate
@@ -1375,6 +1394,7 @@ public class CarShare : Script
                         try
                         {
                             Function.Call(Hash.SET_VEHICLE_ENGINE_ON, veh, !engOn, true, false);
+                            stEng[veh] = !engOn;
                             Notify(engOn ? "~y~引擎已熄火" : "~g~引擎已打着");
                         }
                         catch (Exception ex) { Notify("~r~操作失败：" + ex.Message); }
@@ -1382,38 +1402,33 @@ public class CarShare : Script
                     };
                     mainMenu.Add(eng);
 
-                    int ls = 0;
-                    try { ls = Function.Call<int>(Hash.GET_VEHICLE_LIGHTS_STATE, veh); } catch { }
-                    NativeItem lights = new NativeItem(ls == 0 ? "车灯：打开（当前 关）" : "车灯：关掉（当前 开）",
+                    bool lit = St(stLit, veh, false);
+                    NativeItem lights = new NativeItem(lit ? "车灯：关掉（当前 开）" : "车灯：打开（当前 关）",
                         "地库 / 夜里看车灯效果用");
                     lights.Activated += delegate
                     {
                         try
                         {
-                            Function.Call(Hash.SET_VEHICLE_FULLBEAM, veh, false);
-                            Function.Call(Hash.SET_VEHICLE_LIGHTS, veh, ls == 0 ? 1 : 0);
-                            Notify(ls == 0 ? "~g~车灯已打开" : "~y~车灯已关掉");
+                            Function.Call(Hash.SET_VEHICLE_LIGHTS, veh, lit ? 0 : 1);
+                            stLit[veh] = !lit;
+                            Notify(lit ? "~y~车灯已关掉" : "~g~车灯已打开");
                         }
                         catch (Exception ex) { Notify("~r~操作失败：" + ex.Message); }
                         pendingRebuild = true;
                     };
                     mainMenu.Add(lights);
 
-                    bool conv = false;
-                    try { conv = curV.IsConvertible; } catch { }
-                    int rs = 0;
-                    try { rs = Function.Call<int>(Hash.GET_CONVERTIBLE_ROOF_STATE, veh); } catch { }
-                    bool roofDown = rs >= 2;
-                    NativeItem roof = new NativeItem(!conv ? "敞篷：这台车没有可动车顶"
-                        : roofDown ? "敞篷：升起车顶（当前 收起）" : "敞篷：收起车顶（当前 升起）",
-                        conv ? "收起 / 升起要几秒，车停稳再操作" : "不是敞篷车，这一项用不上");
-                    roof.Enabled = conv;
+                    bool roofDown = St(stRoof, veh, false);
+                    NativeItem roof = new NativeItem(roofDown ? "敞篷：升起车顶" : "敞篷：收起车顶",
+                        "敞篷车才有反应；收放要几秒，车停稳再按");
                     roof.Activated += delegate
                     {
                         try
                         {
-                            Function.Call(Hash.SET_CONVERTIBLE_ROOF, veh, !roofDown);
-                            Notify(roofDown ? "~g~车顶升起中" : "~g~车顶收起中");
+                            if (roofDown) Function.Call(Hash.RAISE_CONVERTIBLE_ROOF, veh, true);
+                            else Function.Call(Hash.LOWER_CONVERTIBLE_ROOF, veh, true);
+                            stRoof[veh] = !roofDown;
+                            Notify(roofDown ? "~g~车顶升起中" : "~g~车顶收起中（没反应说明不是敞篷车）");
                         }
                         catch (Exception ex) { Notify("~r~操作失败：" + ex.Message); }
                         pendingRebuild = true;
@@ -1800,6 +1815,12 @@ public class CarShare : Script
         }
         catch { }
         mainMenu.Add(dummy);
+    }
+
+    private static bool St(Dictionary<int, bool> d, int h, bool def)
+    {
+        bool v;
+        return d.TryGetValue(h, out v) ? v : def;
     }
 
     // 展示页用的单个部件：回车＝立刻打开（收回用「全部关上」或再点一次）
