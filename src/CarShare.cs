@@ -13,7 +13,8 @@ using LemonUI.Menus;
 
 // ============================================================
 //  共享车库 CarShare —— 三人共用，随时存车、随时叫车、随时还车
-//  F6：菜单（存车 / 叫车 / 归还 / 删除）
+//  键盘 F6 / 手柄 LB + 十字键上：菜单（存车 / 叫车 / 归还 / 删除）
+//  档名可在 scripts\CarShare\settings.txt 里改（pad / padmod / padkey）
 // ============================================================
 public class CarShare : Script
 {
@@ -80,6 +81,32 @@ public class CarShare : Script
     private CarRec previewRec = null;
     private bool previewOn = true;
 
+    // ---------------- 手柄触发 ----------------
+    // 十字键在原版全部被占用（上=电话、下=角色轮盘、左右=电台），
+    // 所以默认用「LB + 十字键上」当开关，按下时压掉原版十字键功能。
+    private bool padOn = true;
+    private int padModMask = 0x0100;   // LB
+    private int padKeyMask = 0x0001;   // 十字键上
+    private int prevPadBtn = 0;
+    private bool padApiDead = false;
+    private bool padLogged = false;
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct XPadState
+    {
+        public uint PacketNumber;
+        public ushort Buttons;
+        public byte LeftTrigger;
+        public byte RightTrigger;
+        public short ThumbLX;
+        public short ThumbLY;
+        public short ThumbRX;
+        public short ThumbRY;
+    }
+
+    [System.Runtime.InteropServices.DllImport("xinput1_4.dll", EntryPoint = "XInputGetState")]
+    private static extern int XInputGetState(uint index, out XPadState state);
+
     public CarShare()
     {
         try
@@ -92,6 +119,7 @@ public class CarShare : Script
             Directory.CreateDirectory(dataDir);
             LoadCars();
             LoadSettings();
+            LoadRealNames();
         }
         catch (Exception ex) { Log("init: " + ex); }
 
@@ -105,6 +133,37 @@ public class CarShare : Script
     }
 
     // ---------------- 设置 ----------------
+    // 真名对照：由 AutoCatalog 的 site_catalog.json 生成，格式 哈希<TAB>真名
+    private static readonly Dictionary<int, string> realNames = new Dictionary<int, string>();
+    private static bool realNameOn = true;
+
+    private void LoadRealNames()
+    {
+        try
+        {
+            string f = Path.Combine(dataDir, "realnames.txt");
+            if (!File.Exists(f)) { Log("realnames.txt 不存在，菜单用游戏中文名"); return; }
+            int n = 0;
+            foreach (string line in File.ReadAllLines(f, Encoding.UTF8))
+            {
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                string[] p = line.Split('\t');
+                if (p.Length < 2) continue;
+                int h;
+                string k = p[0].Trim();
+                bool ok = k.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                    ? int.TryParse(k.Substring(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out h)
+                    : int.TryParse(k, out h);
+                if (!ok) continue;
+                string v = p[1].Trim();
+                if (v.Length == 0) continue;
+                realNames[h] = v;
+                n++;
+            }
+            Log("真名对照已载入 " + n + " 条");
+        }
+        catch (Exception ex) { Log("realnames: " + ex.Message); }
+    }
     private void LoadSettings()
     {
         try
@@ -115,9 +174,52 @@ public class CarShare : Script
             {
                 string t = line.Trim();
                 if (t.StartsWith("preview=")) previewOn = (t.Substring(8).Trim() != "0");
+                else if (t.StartsWith("pad=")) padOn = ParseBool(t.Substring(4));
+                else if (t.StartsWith("padmod=")) padModMask = ModMask(t.Substring(7).Trim());
+                else if (t.StartsWith("padkey=")) padKeyMask = KeyMask(t.Substring(7).Trim());
+                else if (t.StartsWith("realname=")) realNameOn = ParseBool(t.Substring(9));
             }
         }
         catch { }
+    }
+
+    private static bool ParseBool(string v)
+    {
+        v = v.Trim();
+        return v == "1" || v.Equals("on", StringComparison.OrdinalIgnoreCase) || v.Equals("true", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // LB / RB / LS / RS / BACK / START / NONE
+    private static int ModMask(string v)
+    {
+        switch (v.ToUpperInvariant())
+        {
+            case "LB": return 0x0100;
+            case "RB": return 0x0200;
+            case "LS": return 0x0040;
+            case "RS": return 0x0080;
+            case "BACK": return 0x0020;
+            case "START": return 0x0010;
+            case "NONE": return 0;
+            default: return 0x0100;
+        }
+    }
+
+    // UP / DOWN / LEFT / RIGHT / A / B / X / Y
+    private static int KeyMask(string v)
+    {
+        switch (v.ToUpperInvariant())
+        {
+            case "UP": return 0x0001;
+            case "DOWN": return 0x0002;
+            case "LEFT": return 0x0004;
+            case "RIGHT": return 0x0008;
+            case "A": return 0x1000;
+            case "B": return 0x2000;
+            case "X": return 0x4000;
+            case "Y": return 0x8000;
+            default: return 0x0001;
+        }
     }
 
     private void SaveSettings()
@@ -125,7 +227,11 @@ public class CarShare : Script
         try
         {
             File.WriteAllText(Path.Combine(dataDir, "settings.txt"),
-                "preview=" + (previewOn ? "1" : "0") + "\r\n", new UTF8Encoding(false));
+                "preview=" + (previewOn ? "1" : "0") + "\r\n"
+                + "pad=" + (padOn ? "1" : "0") + "\r\n"
+                + "padmod=LB\r\n"
+                + "padkey=UP\r\n"
+                + "realname=" + (realNameOn ? "1" : "0") + "\r\n", new UTF8Encoding(false));
         }
         catch { }
     }
@@ -525,6 +631,8 @@ public class CarShare : Script
 
     private static string NameOf(CarRec r)
     {
+        string rn;
+        if (realNameOn && realNames.TryGetValue(r.Model, out rn) && !string.IsNullOrEmpty(rn)) return rn;
         return string.IsNullOrEmpty(r.DispName) ? ("车型 " + r.Model) : r.DispName;
     }
 
@@ -1241,6 +1349,9 @@ public class CarShare : Script
         StringBuilder sb = new StringBuilder();
         string mk = MakeName(r.Model);
         sb.Append(mk.Length > 0 ? mk : "未知车厂");
+        string rn;
+        if (realNameOn && realNames.TryGetValue(r.Model, out rn) && !string.IsNullOrEmpty(r.DispName))
+            sb.Append("  ·  ").Append(r.DispName);
         sb.Append("  ·  改装 ").Append(r.Mods).Append(" 项");
         if (r.Cust1 || r.Cust2) sb.Append("  ·  自定义漆");
         if (!string.IsNullOrEmpty(r.Time)) sb.Append("  ·  入库 ").Append(r.Time);
@@ -1286,16 +1397,90 @@ public class CarShare : Script
         try
         {
             if (e.KeyCode != Keys.F6) return;
-            if (mainMenu == null) return;
-            if (!mainMenu.Visible)
-            {
-                BuildMenus();
-                mainMenu.Visible = true;
-                mainMenu.SelectedIndex = 0;
-            }
-            else mainMenu.Visible = false;
+            ToggleMenu();
         }
         catch (Exception ex) { Log("key: " + ex.Message); }
+    }
+
+    private void ToggleMenu()
+    {
+        if (mainMenu == null) return;
+        if (!mainMenu.Visible)
+        {
+            BuildMenus();
+            mainMenu.Visible = true;
+            mainMenu.SelectedIndex = 0;
+        }
+        else mainMenu.Visible = false;
+    }
+
+    // ---------------- 手柄 ----------------
+    private int ReadPadButtons()
+    {
+        if (padApiDead) return 0;
+        try
+        {
+            for (uint i = 0; i < 4; i++)
+            {
+                XPadState st;
+                if (XInputGetState(i, out st) == 0) return st.Buttons;
+            }
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            padApiDead = true;
+            Log("xinput 不可用，手柄触发自动关闭：" + ex.Message);
+            return 0;
+        }
+    }
+
+    private void HandleGamepad()
+    {
+        if (!padOn || padApiDead) return;
+        try
+        {
+            Ped p = Game.Player.Character;
+            if (p == null || !p.Exists() || Game.IsPaused) { prevPadBtn = 0; return; }
+
+            bool menuOpen = mainMenu != null && mainMenu.Visible;
+            int btn = ReadPadButtons();
+            bool keyDown = (btn & padKeyMask) != 0;
+            bool wasDown = (prevPadBtn & padKeyMask) != 0;
+            prevPadBtn = btn;
+
+            bool modDown;
+            if (padModMask == 0)
+            {
+                // 纯十字键模式：XInput 读不到时退回游戏自带的电话键（十字键上）
+                modDown = true;
+                if (!keyDown)
+                {
+                    keyDown = Game.IsControlJustPressed(GTA.Control.PhoneUp);
+                    wasDown = false;
+                }
+            }
+            else modDown = (btn & padModMask) != 0;
+
+            // 组合键按住期间压掉原版十字键，避免同时弹出电话 / 角色轮盘 / 切电台
+            if (modDown || menuOpen)
+            {
+                Game.DisableControlThisFrame(GTA.Control.Phone);
+                Game.DisableControlThisFrame(GTA.Control.PhoneUp);
+                Game.DisableControlThisFrame(GTA.Control.PhoneDown);
+                Game.DisableControlThisFrame(GTA.Control.PhoneLeft);
+                Game.DisableControlThisFrame(GTA.Control.PhoneRight);
+                Game.DisableControlThisFrame(GTA.Control.PhoneSelect);
+                Game.DisableControlThisFrame(GTA.Control.CharacterWheel);
+            }
+
+            if (modDown && keyDown && !wasDown)
+            {
+                if (!padLogged) { padLogged = true; Log("手柄触发已生效：mod=" + padModMask + " key=" + padKeyMask); }
+                ToggleMenu();
+            }
+        }
+        catch (Exception ex) { Log("pad: " + ex.Message); }
     }
 
     private void OnTick(object sender, EventArgs e)
@@ -1303,6 +1488,8 @@ public class CarShare : Script
         try
         {
             if (pendingRebuild) { pendingRebuild = false; BuildMenus(); }
+
+            HandleGamepad();
 
             // 自定义车漆下一帧再补一次，防止被套件/修复刷掉
             if (pendingPaint.Count > 0)

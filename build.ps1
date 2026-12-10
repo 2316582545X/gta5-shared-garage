@@ -22,8 +22,9 @@ if (-not (Test-Path $OutDir)) { New-Item -ItemType Directory -Path $OutDir | Out
 $src  = Join-Path $PSScriptRoot 'src\CarShare.cs'
 $out  = Join-Path $OutDir 'CarShare.dll'
 
-& $csc /nologo /target:library /optimize+ /out:$out `
+& $csc /nologo /target:library /platform:x64 /optimize+ /out:$out `
     /reference:$shvdn /reference:$LemonUI `
+    /reference:System.dll /reference:System.Core.dll `
     /reference:System.Windows.Forms.dll /reference:System.Drawing.dll `
     $src
 if ($LASTEXITCODE -ne 0) { throw "编译失败，退出码 $LASTEXITCODE" }
