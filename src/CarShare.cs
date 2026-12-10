@@ -1435,6 +1435,7 @@ public class CarShare : Script
             int k = 0;
             foreach (CarRec rec in listCar)
             {
+                if (rec.Fav == 1) continue;   // 收藏车已经在最上面那一块了，下面不再重复
                 k++;
                 mainMenu.Add(MakeCarRow(mainMenu, rec, k, curModel, curPlate, inCar));
             }
