@@ -95,13 +95,6 @@ public class CarShare : Script
     private int holdIdx = -1;        // 重建菜单后光标要停在的行；-1 = 第 0 行
     private int slotRow = 0;         // 改装槽列表里，当前这一槽在第几行
     private int lastSeenVehHandle = 0;               // 上一帧坐着的车，用来在"刚上车"时把库里记录套回去
-    private List<DelayedApply> delayed = new List<DelayedApply>();   // 叫车后延迟重套，防止 GTA 冲掉改装
-    // 刚写完的改装件持续盯一段时间：GTA 有时会在几帧后把它刷回原值，发现不一致就再写
-    private Vehicle fixV = null;
-    private VehicleModType fixT = VehicleModType.Spoilers;
-    private int fixIdx = -1;
-    private int fixTries = 0;
-    private int fixDue = 0;
 
     // ---------------- 手柄触发 ----------------
     // 十字键在原版全被占用（上=电话、下=角色轮盘、左右=电台），拿它当开关会连菜单导航一起顶掉；
@@ -1093,10 +1086,6 @@ public class CarShare : Script
             if (r.Cls != 14) Function.Call(Hash.SET_VEHICLE_ON_GROUND_PROPERLY, v, 5.0f);
             ReapplyAll(v, r);
             pendingApply.Add(new PaintJob { V = v, Rec = r });   // 下一帧再套一次，防止 GTA 吞掉改装
-            int nowMs = Game.GameTime;
-            delayed.Add(new DelayedApply { V = v, Rec = r, Due = nowMs + 150, Tag = "+150ms" });
-            delayed.Add(new DelayedApply { V = v, Rec = r, Due = nowMs + 600, Tag = "+600ms" });
-            delayed.Add(new DelayedApply { V = v, Rec = r, Due = nowMs + 1500, Tag = "+1500ms" });
             if (r.Cust1 || r.Cust2) pendingPaint.Add(new PaintJob { V = v, Rec = r });
 
             spawned.Add(v.Handle);
@@ -1116,14 +1105,6 @@ public class CarShare : Script
     {
         public Vehicle V;
         public CarRec Rec;
-    }
-
-    private class DelayedApply
-    {
-        public Vehicle V;
-        public CarRec Rec;
-        public int Due;
-        public string Tag = "";
     }
 
     private static void ApplyColors(Vehicle v, CarRec r)
@@ -2428,8 +2409,6 @@ public class CarShare : Script
             bool saved = SaveAfterMod(v);
             Log("apply " + ModName(t) + " want=" + idx + " got=" + back + " cnt=" + cnt + " before=" + before + " saved=" + saved);
 
-            // 从这一刻起盯住这件，被刷回去就重写（最多 6 次）
-            fixV = v; fixT = t; fixIdx = idx; fixTries = 0; fixDue = Game.GameTime + 120;
 
             Notify("~g~" + ModName(t) + " → " + (idx < 0 ? "原厂" : "第 " + (idx + 1) + " 档") + (saved ? "" : "（这台车还没入库，先按「保存」）"));
         }
@@ -2464,45 +2443,8 @@ public class CarShare : Script
         {
             if (pendingRebuild) { pendingRebuild = false; sw.Restart(); BuildMenus(); sw.Stop(); if (sw.ElapsedMilliseconds >= 8) Log("slow build " + sw.ElapsedMilliseconds + "ms view=" + view + " cars=" + cars.Count); }
 
-            // 刚写完的改装件盯 6 次（每次间隔 120ms）：被游戏刷回原值就再写一遍
-            if (fixV != null && Game.GameTime >= fixDue)
-            {
-                if (!fixV.Exists()) { fixV = null; }
-                else if (fixTries >= 6) { Log("mod fix giveup " + ModName(fixT) + " want=" + fixIdx); fixV = null; }
-                else
-                {
-                    try
-                    {
-                        VehicleModCollection mf = fixV.Mods;
-                        int curF = -99;
-                        if (mf.Contains(fixT)) curF = mf[fixT].Index;
-                        if (curF == fixIdx) { Log("mod ok " + ModName(fixT) + " idx=" + fixIdx); fixV = null; }
-                        else
-                        {
-                            if (mf.Contains(fixT)) mf[fixT].Index = fixIdx;
-                            fixTries++;
-                            fixDue = Game.GameTime + 120;
-                            Log("mod refix " + ModName(fixT) + " try=" + fixTries + " cur=" + curF + " want=" + fixIdx);
-                        }
-                    }
-                    catch (Exception ex) { Log("mod fix err " + ex.Message); fixV = null; }
-                }
-            }
-
-            // 叫车后延迟重套几次：刚刷出来的车模型还在流式加载，太早写改装会被游戏冲回默认
-            if (delayed.Count > 0)
-            {
-                int nowT = Game.GameTime;
-                for (int i = delayed.Count - 1; i >= 0; i--)
-                {
-                    DelayedApply d = delayed[i];
-                    if (d == null || d.V == null || !d.V.Exists()) { delayed.RemoveAt(i); continue; }
-                    if (nowT < d.Due) continue;
-                    ReapplyAll(d.V, d.Rec);
-                    Log("reapply " + d.Tag + " " + d.Rec.Plate + " mods=" + d.Rec.Mods);
-                    delayed.RemoveAt(i);
-                }
-            }
+            // 刚写完的改装不再做定时轮询校验：写入即回读一次并写日志，
+            // 真正的持久化靠"上车套用记录"这一条事件驱动的路径
 
             // 刚坐进一台车：如果这台车在库里有记录（同型号 + 同车牌），把记录套回去，
             // 这样重开游戏直接开自己的车，改装也是对的
