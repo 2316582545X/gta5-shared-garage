@@ -2197,10 +2197,10 @@ public class CarShare : Script
         VehicleModType.Engine, VehicleModType.Brakes, VehicleModType.Transmission, VehicleModType.Suspension,
         VehicleModType.Armor, VehicleModType.Spoilers, VehicleModType.FrontBumper, VehicleModType.RearBumper,
         VehicleModType.SideSkirt, VehicleModType.Exhaust, VehicleModType.Roof, VehicleModType.Hood,
-        VehicleModType.Grille, VehicleModType.Frame, VehicleModType.Fender, VehicleModType.RightFender,
+        // 左右翼子板 / 音响 / 车门喇叭 / 排挡杆 按用户要求不列出
+        VehicleModType.Grille, VehicleModType.Frame,
         VehicleModType.Ornaments, VehicleModType.TrimDesign, VehicleModType.Dashboard, VehicleModType.DialDesign,
-        VehicleModType.DoorSpeakers, VehicleModType.Seats, VehicleModType.SteeringWheels,
-        VehicleModType.ColumnShifterLevers, VehicleModType.Plaques, VehicleModType.Speakers,
+        VehicleModType.Seats, VehicleModType.SteeringWheels, VehicleModType.Plaques,
         VehicleModType.Trunk, VehicleModType.Hydraulics, VehicleModType.EngineBlock, VehicleModType.AirFilter,
         VehicleModType.Struts, VehicleModType.ArchCover, VehicleModType.Aerials, VehicleModType.Trim,
         VehicleModType.Tank, VehicleModType.Windows, VehicleModType.PlateHolder, VehicleModType.VanityPlates
