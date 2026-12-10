@@ -1318,12 +1318,11 @@ public class CarShare : Script
 
                     mainMenu.Add(new NativeSeparatorItem());
 
-                    NativeItem show = new NativeItem("展示：部件 / 引擎 / 车灯 / 敞篷", "回车＝进展示页，站着摆车");
+                    NativeItem show = new NativeItem("车辆展示", "");
                     show.Activated += delegate { view = 9; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
                     mainMenu.Add(show);
 
-                    NativeItem tune = new NativeItem("改装：外观件（悬挂·杠·尾翼·中网·车顶·排气·引擎盖）",
-                        "外观件直接装，绕过改装店剧情锁；引擎·刹车·变速箱·装甲 已自动满级，不用点");
+                    NativeItem tune = new NativeItem("外观改装", "");
                     tune.Activated += delegate { view = 12; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
                     mainMenu.Add(tune);
 
@@ -1631,7 +1630,7 @@ public class CarShare : Script
 
                     Vehicle sv13 = curV;
                     VehicleModType st13 = (VehicleModType)modSlot;
-                    NativeItem stock = new NativeItem("原厂 / 不装" + (cur < 0 ? "　✓ 现在是这个" : ""), "回车＝拆回原厂并存进车库记录");
+                    NativeItem stock = new NativeItem("原厂 / 不装" + (cur < 0 ? "　✓ 现在是这个" : ""), "");
                     stock.Activated += delegate { ApplyMod(sv13, st13, -1); holdIdx = 0; };
                     mainMenu.Add(stock);
 
@@ -1639,7 +1638,7 @@ public class CarShare : Script
                     {
                         int lv = i;
                         NativeItem it = new NativeItem("第 " + (i + 1) + " 档" + (cur == i ? "　✓ 现在是这个" : ""),
-                            "回车＝装上并存进车库记录");
+                            "");
                         it.Activated += delegate { ApplyMod(sv13, st13, lv); holdIdx = lv + 1; };
                         mainMenu.Add(it);
                     }
