@@ -80,6 +80,8 @@ public class CarShare : Script
     private Vehicle previewVeh = null;
     private CarRec previewRec = null;
     private bool previewOn = true;
+    private int view = 0;          // 0=主菜单 1=摩托 2=飞行器 3=船艇
+    private int navLockUntil = 0;  // 刚打开/切换视图时短暂锁住方向输入，避免开菜单就跳到最底下
 
     // ---------------- 手柄触发 ----------------
     // 十字键在原版全部被占用（上=电话、下=角色轮盘、左右=电台），
@@ -269,6 +271,10 @@ public class CarShare : Script
         return "";
     }
 
+    // 车库列表统一配色：全部蓝色（车型已通用，不再按角色分色）
+    private static readonly Color RowBlue = Color.FromArgb(255, 90, 165, 255);      // 常态：亮蓝
+    private static readonly Color RowBlueHover = Color.FromArgb(255, 20, 85, 175);  // 光标所在行（白底）：深蓝
+
     private static Color OwnerColor(string owner)
     {
         string t = ShortOwner(owner);
@@ -411,6 +417,11 @@ public class CarShare : Script
             }
         }
         r.DispName = NameOfModel(r.Model);
+        // 老记录里 cl=-1 的，用模型名补一次分类，否则飞行器/船会被当成汽车排进主列表
+        if (r.Cls < 0)
+        {
+            try { r.Cls = Function.Call<int>(Hash.GET_VEHICLE_CLASS_FROM_NAME, r.Model); } catch { }
+        }
         return r;
     }
 
@@ -1075,17 +1086,14 @@ public class CarShare : Script
             bool wasVisible = mainMenu != null && mainMenu.Visible;
             if (mainMenu != null) pool.Remove(mainMenu);
 
-            int cM = 0, cF = 0, cT = 0;
-            foreach (CarRec r0 in cars)
-            {
-                string tg = ShortOwner(r0.Owner);
-                if (tg == "M") cM++; else if (tg == "F") cF++; else if (tg == "T") cT++;
-            }
+            int onRoad = 0;
+            foreach (CarRec r0 in cars) if (OnRoad(r0)) onRoad++;
             string sub = "共 " + cars.Count + " 台";
-            if (cM > 0) sub += " · M " + cM;
-            if (cF > 0) sub += " · F " + cF;
-            if (cT > 0) sub += " · T " + cT;
-            mainMenu = new NativeMenu("共享车库", sub);
+            if (onRoad > 0) sub += " · 在路上 " + onRoad;
+            mainMenu = new NativeMenu(view == 1 ? "共享车库 · 摩托"
+                                       : view == 2 ? "共享车库 · 飞行器"
+                                       : view == 3 ? "共享车库 · 船艇"
+                                       : "共享车库", sub);
             mainMenu.ItemCount = CountVisibility.Always;
             mainMenu.MaxItems = 11;
             mainMenu.HeaderBehavior = HeaderBehavior.ShowIfRequired;
@@ -1100,15 +1108,16 @@ public class CarShare : Script
                 curModel = curV.Model.Hash;
                 try { curPlate = curV.Mods.LicensePlate; } catch { }
             }
-            bool curInLib = false;
+            CarRec curRec = null;
             foreach (CarRec r0 in cars)
-                if (curPlate.Length > 0 && r0.Model == curModel && r0.Plate == curPlate) { curInLib = true; break; }
+                if (curPlate.Length > 0 && r0.Model == curModel && r0.Plate == curPlate) { curRec = r0; break; }
+            bool curInLib = curRec != null;
 
             // 销毁确认：先让用户再按一次，避免误删
             if (pendingDestroy != null)
             {
                 CarRec pd = pendingDestroy;
-                NativeItem confirm = new NativeItem("⚠ 确认销毁：" + RowTitle(0, pd).Substring(3) + "  " + pd.Plate,
+                NativeItem confirm = new NativeItem("⚠ 确认销毁：" + NameOf(pd) + "  " + pd.Plate,
                     "回车＝彻底删除：车库记录 + 世界上这台车 + 地图图标，不可恢复");
                 confirm.Activated += delegate
                 {
@@ -1146,23 +1155,37 @@ public class CarShare : Script
                 }
             }
 
-            // 分类入口：放最上面，点开才看具体车
+            // 分类视图：只列这一类，第一行是返回（不走 LemonUI 子菜单，避免回车/手柄进不去）
+            if (view != 0)
+            {
+                List<CarRec> src = view == 1 ? listBike : view == 2 ? listAir : listBoat;
+
+                NativeItem back = new NativeItem("← 返回车库", "回到分类入口和汽车列表");
+                back.Activated += delegate { view = 0; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
+                mainMenu.Add(back);
+                mainMenu.Add(new NativeSeparatorItem());
+
+                if (src.Count == 0)
+                    mainMenu.Add(new NativeItem("这一类还没有车", "坐进这类载具后选「存入当前车」"));
+                int ci = 0;
+                foreach (CarRec rec in src)
+                {
+                    ci++;
+                    mainMenu.Add(MakeCarRow(mainMenu, rec, ci, curModel, curPlate, inCar));
+                }
+
+                mainMenu.SelectedIndexChanged += OnMenuSelection;
+                pool.Add(mainMenu);
+                if (wasVisible) { mainMenu.Visible = true; mainMenu.SelectedIndex = 0; }
+                Log("menu built (view " + view + "), cars=" + cars.Count);
+                return;
+            }
+
+            // 分类入口：放最上面，回车切入对应视图
             bool anyCat = false;
-            if (listBike.Count > 0)
-            {
-                mainMenu.Add(MakeCatMenu(mainMenu, "摩托 / 两轮", listBike, curModel, curPlate, inCar));
-                anyCat = true;
-            }
-            if (listAir.Count > 0)
-            {
-                mainMenu.Add(MakeCatMenu(mainMenu, "飞行器", listAir, curModel, curPlate, inCar));
-                anyCat = true;
-            }
-            if (listBoat.Count > 0)
-            {
-                mainMenu.Add(MakeCatMenu(mainMenu, "船艇", listBoat, curModel, curPlate, inCar));
-                anyCat = true;
-            }
+            if (listBike.Count > 0) { mainMenu.Add(MakeCatEntry(1, "摩托 / 两轮", listBike.Count)); anyCat = true; }
+            if (listAir.Count > 0) { mainMenu.Add(MakeCatEntry(2, "飞行器", listAir.Count)); anyCat = true; }
+            if (listBoat.Count > 0) { mainMenu.Add(MakeCatEntry(3, "船艇", listBoat.Count)); anyCat = true; }
             if (anyCat) mainMenu.Add(new NativeSeparatorItem());
 
             // 坐在车上就永远有一行"存 / 更新"，并显示菜单实时识别到的数值，方便核对该存什么
@@ -1194,6 +1217,19 @@ public class CarShare : Script
             repair.Activated += delegate { RepairCurrent(); pendingRebuild = true; };
             mainMenu.Add(repair);
 
+            // 唯一的删除入口：删当前坐着的这台（记录 + 车 + 图标），再确认一次
+            NativeItem delCur = new NativeItem("删除当前车（记录 + 车辆）",
+                curRec != null ? "回车＝把这台车从车库移除并销毁，会再确认一次" : "先坐进一台已入库的车");
+            delCur.Enabled = curRec != null;
+            CarRec dc = curRec;
+            delCur.Activated += delegate
+            {
+                pendingDestroy = dc;
+                pendingRebuild = true;
+                Notify("~y~再按一次「确认销毁」才会删除");
+            };
+            mainMenu.Add(delCur);
+
             mainMenu.Add(new NativeSeparatorItem());
 
             if (cars.Count == 0)
@@ -1203,48 +1239,6 @@ public class CarShare : Script
             {
                 k++;
                 mainMenu.Add(MakeCarRow(mainMenu, rec, k, curModel, curPlate, inCar));
-            }
-
-            if (cars.Count > 0)
-            {
-                mainMenu.Add(new NativeSeparatorItem());
-                NativeMenu manage = new NativeMenu("删除记录", "只删车库记录，车本身不受影响");
-                int dix = 0;
-                foreach (CarRec r in Ordered())
-                {
-                    CarRec rec = r;
-                    dix++;
-                    string title = RowTitle(dix, rec);
-                    NativeItem delItem = new NativeItem(title, RowDesc(rec), rec.Plate);
-                    delItem.Activated += delegate
-                    {
-                        int h;
-                        if (active.TryGetValue(KeyOf(rec.Model, rec.Plate), out h)) RemoveBlip(h);
-                        cars.Remove(rec);
-                        SaveCars();
-                        pendingRebuild = true;
-                        Notify("~y~已删除记录：" + title);
-                    };
-                    manage.Add(delItem);
-                }
-                mainMenu.Add(new NativeSubmenuItem(mainMenu, manage, "删除记录…"));
-
-                NativeMenu destroy = new NativeMenu("彻底删除", "记录和这台车一起消失，不可恢复");
-                int xix = 0;
-                foreach (CarRec r in Ordered())
-                {
-                    CarRec rec = r;
-                    xix++;
-                    NativeItem di = new NativeItem(RowTitle(xix, rec), RowDesc(rec), rec.Plate);
-                    di.Activated += delegate
-                    {
-                        pendingDestroy = rec;
-                        pendingRebuild = true;
-                        Notify("~y~再按一次「确认销毁」才会删除");
-                    };
-                    destroy.Add(di);
-                }
-                mainMenu.Add(new NativeSubmenuItem(mainMenu, destroy, "彻底删除（销毁车辆）…"));
             }
 
             NativeItem pvTog = new NativeItem("车辆预览：" + (previewOn ? "开" : "关"),
@@ -1291,23 +1285,22 @@ public class CarShare : Script
     {
         bool isCur = curPlate != null && curPlate.Length > 0 && rec.Model == curModel && rec.Plate == curPlate;
 
-        string alt = rec.Plate.Length > 0 ? rec.Plate : "";
-        string tag = ShortOwner(rec.Owner);
-        if (tag.Length > 0) alt = (alt.Length > 0 ? alt + "  ·  " : "") + tag;
-        if (OnRoad(rec)) alt = (alt.Length > 0 ? alt + "  ·  " : "") + "在路上";
-        if (isCur) alt = "★  " + alt;
+        // 右侧小字只留状态：是否在路上 / 是不是当前这台
+        string alt = "";
+        if (OnRoad(rec)) alt = "在路上";
+        if (isCur) alt = alt.Length > 0 ? "★  " + alt : "★";
 
         string desc = RowDesc(rec);
         if (isCur) desc += "　　回车＝更新本车记录（不换车）";
         else if (inCar) desc += "　　回车＝存下现在的车，换上这台";
         else desc += "　　回车＝叫到身边";
 
-        NativeItem it = new NativeItem(string.Format("{0:00}  {1}", idx, NameOf(rec)), desc, alt);
+        NativeItem it = new NativeItem(NameOf(rec), desc, alt);
         it.Tag = rec;
         try
         {
-            it.Colors.TitleNormal = isCur ? Color.FromArgb(255, 240, 200) : OwnerColor(rec.Owner);
-            it.Colors.TitleHovered = Color.White;
+            it.Colors.TitleNormal = RowBlue;
+            it.Colors.TitleHovered = RowBlueHover;
         }
         catch { }
 
@@ -1323,25 +1316,18 @@ public class CarShare : Script
         return it;
     }
 
-    private NativeItem MakeCatMenu(NativeMenu parent, string title, List<CarRec> list, int curModel, string curPlate, bool inCar)
+    // 分类入口：回车直接切视图（不用 LemonUI 子菜单，键盘和手柄都能进）
+    private NativeItem MakeCatEntry(int target, string title, int count)
     {
-        NativeMenu sub = new NativeMenu(title, list.Count + " 台");
-        sub.MaxItems = 11;
-        sub.ItemCount = CountVisibility.Always;
-        int i = 0;
-        foreach (CarRec rec in list)
+        NativeItem it = new NativeItem(title + "（" + count + "）", "回车＝只看这一类");
+        it.Activated += delegate
         {
-            i++;
-            sub.Add(MakeCarRow(sub, rec, i, curModel, curPlate, inCar));
-        }
-        sub.SelectedIndexChanged += OnMenuSelection;
-        pool.Add(sub);
-        return new NativeSubmenuItem(parent, sub, title + "（" + list.Count + "）");
-    }
-
-    private static string RowTitle(int i, CarRec r)
-    {
-        return string.Format("{0:00}  {1}", i, NameOf(r));
+            view = target;
+            pendingRebuild = true;
+            navLockUntil = Game.GameTime + 200;
+        };
+        try { it.Colors.TitleNormal = Color.FromArgb(255, 245, 245, 245); it.Colors.TitleHovered = Color.Black; } catch { }
+        return it;
     }
 
     private static string RowDesc(CarRec r)
@@ -1407,11 +1393,18 @@ public class CarShare : Script
         if (mainMenu == null) return;
         if (!mainMenu.Visible)
         {
+            view = 0;
             BuildMenus();
             mainMenu.Visible = true;
             mainMenu.SelectedIndex = 0;
+            // 开菜单的这次按键本身就是方向键（十字键上），不锁一下会被 LemonUI 当成"往上翻"，直接跳到最底下
+            navLockUntil = Game.GameTime + 250;
         }
-        else mainMenu.Visible = false;
+        else
+        {
+            mainMenu.Visible = false;
+            view = 0;
+        }
     }
 
     // ---------------- 手柄 ----------------
@@ -1532,6 +1525,20 @@ public class CarShare : Script
                 }
             }
 
+
+            // 刚开菜单/刚切分类：这一小段时间里压掉方向输入，并把光标按在第一行
+            if (mainMenu != null && mainMenu.Visible && Game.GameTime < navLockUntil)
+            {
+                Game.DisableControlThisFrame(GTA.Control.FrontendUp);
+                Game.DisableControlThisFrame(GTA.Control.FrontendDown);
+                Game.DisableControlThisFrame(GTA.Control.FrontendLeft);
+                Game.DisableControlThisFrame(GTA.Control.FrontendRight);
+                Game.DisableControlThisFrame(GTA.Control.PhoneUp);
+                Game.DisableControlThisFrame(GTA.Control.PhoneDown);
+                Game.DisableControlThisFrame(GTA.Control.PhoneLeft);
+                Game.DisableControlThisFrame(GTA.Control.PhoneRight);
+                if (mainMenu.SelectedIndex != 0) mainMenu.SelectedIndex = 0;
+            }
 
             if (pool != null) pool.Process();
         }

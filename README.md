@@ -10,18 +10,19 @@
 
 ## 功能
 
-- **F6 菜单**：存车 / 叫车 / 换车 / 修复 / 归还 / 删除 / 销毁 / 重读
+- **F6 菜单**：存车 / 叫车 / 换车 / 修复 / 归还 / 删除当前车 / 重读
 - **手柄也能开（1.3.0）**：**LB + 十字键上**打开菜单，键盘 F6 同时保留。十字键在原版分别被电话、角色轮盘、电台占用，所以做成组合键：按住 LB 期间会压掉电话与角色轮盘，松开即恢复。档位可在 `settings.txt` 改（`padmod` 支持 LB / RB / LS / RS / BACK / START / NONE，`padkey` 支持 UP / DOWN / LEFT / RIGHT / A / B / X / Y）；`padmod=NONE` 时退回游戏自带的 PhoneUp 判定，适配非 XInput 手柄（如原生 DualSense）
-- **分类菜单（1.2.0）**：F6 一打开就是全部汽车，平铺直选；摩托 · 两轮 / 飞行器 / 船艇收进二级菜单，入口固定摆在菜单最上面
+- **开菜单光标永远在第一行（1.4.0）**：用方向键当开关时，开菜单那一下会被 LemonUI 当成"往上翻"直接跳到最底下；现在打开后 250 ms 内压住方向输入并把光标按死在第一行
+- **分类视图（1.4.0）**：F6 一打开就是全部汽车，平铺直选；摩托 · 两轮 / 飞行器 / 船艇作为入口排在菜单最上面，回车切进该类视图，第一行 `← 返回车库`。不再用 LemonUI 子菜单，键鼠和手柄都能进
+- **一行一台车，只有车名**：不显示序号、车牌和角色标记，标题统一蓝色（光标所在行深蓝），右侧小字只留 `★`（当前这台）和 `在路上`
 - **换车一个动作**：坐在车上点别的车 → 自动先把当前车存（或更新）进库，再刷出目标车
 - **点自己那台（带 ★）= 只刷新记录**，不换车，适合改完改装想立刻存
 - **存款识别预览**：`存入 / 更新当前车` 这行直接显示识别到的改装项数、主副漆、车牌，点之前就能核对
 - **改装完整还原**：50 个改装槽 + 变体、6 类开关改装、车轮类型、车窗膜、涂装、胎烟、氖光、附加件、车牌样式
 - **车漆还原**：主/副漆、珠光、轮毂、内饰，含自定义 RGB；写入顺序已避开「套件刷色」，并在下一帧补套一次，防止 GTA 吞掉同帧写入
 - **车库出来的车一律修好**：整车修复、车身不脏、油满；另有 `修复当前车` 随时就地修
-- **彻底销毁**：删记录 + 删世界实体 + 删地图图标，需二次确认
-- **角色归属 M / F / T**，行标题按角色上色（M 蓝 / F 绿 / T 橙），当前车金色 ★
-- **车型分组**：汽车 / 摩托·两轮 / 飞行器 / 船艇，菜单自动归类
+- **删除只有一个入口（1.4.0）**：`删除当前车（记录 + 车辆）`——坐进库里那台车才能点，回车后再确认一次，删记录 + 删世界实体 + 删地图图标
+- **车型分组**：汽车 / 摩托·两轮 / 飞行器 / 船艇，菜单自动归类（归类依据 GTA vehicle class，取不到时按汽车处理）
 - **实体预览（1.2.0）**：光标停在车名上，会在你右前方摆出这台车（无碰撞、冻结、车门锁死、开不走），看到的就是叫出来那台——改装和车漆一致；菜单里有一行开关，状态保存在 `scripts/CarShare/settings.txt`
 - **叫车按路网落位（1.2.0）**：优先落在 60 米内最近的可通车道路节点并顺着道路摆正车头，不再是"正前方 9 米"的盲放，避免落在屋顶、围栏后、水沟或半空；落点离你超过 8 米会提示距离
 - **船自动找水面**：400 米内螺旋搜索最近水面生成，不落陆地
@@ -74,9 +75,9 @@ C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:library 
 4. 坐在车上选别的车 = 换车（当前车自动进库）
 5. 车撞坏了：`修复当前车`，或者还回去再叫一台
 6. 想把车收走但保留记录：`归还当前车`
-7. 只想删记录（车还留着开）：`删除记录…`
-8. 彻底不要了：`彻底删除（销毁车辆）…` → 再点一次确认
-9. 嫌预览碍事：菜单里 `车辆预览：开 / 关` 一行点一下即可，关了完全不生成实体车
+7. 彻底不要了：坐进这台车 → `删除当前车（记录 + 车辆）` → 再按一次 `⚠ 确认销毁`（记录、世界里的这台车、地图图标一起清掉）
+8. 嫌预览碍事：菜单里 `车辆预览：开 / 关` 一行点一下即可，关了完全不生成实体车
+9. 看摩托 / 飞行器 / 船：菜单最上面的分类入口回车进入，第一行 `← 返回车库` 退回来
 
 > 叫车落点找不到路（野外荒地、码头、跑道）时会退回"前方生成"，真落歪了不用手动挪：再叫一次同款，会自动回收旧实例并重新找位。
 
@@ -133,7 +134,9 @@ Press **F6** anywhere — or hold **LB and tap D-pad Up** on a gamepad — to st
 - Boats spawn on the nearest water surface within 400 m; aircraft spawn ahead and above
 - Cars spawn on the nearest drivable road node within 60 m, aligned to the road, instead of a blind "9 m ahead" spot
 - Live 3D preview: hovering a row spawns that very car next to you (no collision, frozen, locked, undriveable) with its saved mods and paint; toggle it in the menu, state kept in `scripts/CarShare/settings.txt`
-- Category submenus: cars are listed flat on F6; bikes, aircraft and boats live in submenus pinned at the top
+- Category submenus became in-place views: bikes, aircraft and boats are entries pinned at the top; Enter switches the menu into that class, first row is `← 返回车库` (no LemonUI submenus, so keyboard and pads both work)
+- One delete entry only: `delete current car` removes record + world entity + blip, with a second confirm
+- Rows show the car name alone, all blue; right side only keeps `★` (this one) and `on the road`
 - Plain-text save file at `scripts/CarShare/garage.txt`
 
 Requires Script Hook V, ScriptHookVDotNet 3 (≥3.6) and LemonUI 2.0 (SHVDN3). **Story Mode only.**
