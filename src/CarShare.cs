@@ -83,9 +83,12 @@ public class CarShare : Script
     private Vehicle previewVeh = null;
     private CarRec previewRec = null;
     private bool previewOn = true;
-    private int view = 0;          // 0=主菜单 1=摩托 2=飞行器 3=船艇 4=品牌一览 5=某品牌的车 6=危险操作
+    private int view = 0;          // 0=主菜单 1=摩托 2=飞行器 3=船艇 4=品牌一览 5=某品牌的车 6=危险操作 7=当前车辆 8=收藏 9=展示 10=展示·部件
     private string brandFilter = "";  // view=5 时正在看的品牌
     private int navLockUntil = 0;  // 刚打开/切换视图时短暂锁住方向输入，避免开菜单就跳到最底下
+    private bool menuWasVisible = false;             // 上一帧菜单是否开着（给 B / 右键返回用）
+    private readonly HashSet<int> kitDone = new HashSet<int>();  // 已经补过改装套件的手柄句柄
+    private int lastKitCheck = 0;
 
     // ---------------- 手柄触发 ----------------
     // 十字键在原版全被占用（上=电话、下=角色轮盘、左右=电台），拿它当开关会连菜单导航一起顶掉；
@@ -1182,6 +1185,7 @@ public class CarShare : Script
                        : view == 7 ? "共享车库 · 当前车辆"
                        : view == 8 ? "共享车库 · 收藏"
                        : view == 9 ? "共享车库 · 展示"
+                       : view == 10 ? "共享车库 · 展示 · 部件"
                        : "共享车库";
                 mSub = "共 " + cars.Count + " 台";
                 if (onRoad > 0) mSub += " · 在路上 " + onRoad;
@@ -1229,14 +1233,9 @@ public class CarShare : Script
                 }
             }
 
-            // 当前车辆页：保存 / 回收 / 修复 / 收藏 / 展示 / 删除
+            // 当前车辆页：收藏 / 保存 / 回收 / 修复 / 展示 / 危险操作 / 返回
             if (view == 7)
             {
-                NativeItem back7 = new NativeItem("← 返回车库", "回到主菜单");
-                back7.Activated += delegate { view = 0; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
-                mainMenu.Add(back7);
-                mainMenu.Add(new NativeSeparatorItem());
-
                 if (!inCar || curV == null)
                 {
                     mainMenu.Add(new NativeItem("现在没坐车", "先坐进一台车，这里才有内容"));
@@ -1253,32 +1252,6 @@ public class CarShare : Script
                             + " · 车牌 " + pv.Plate;
                     }
                     catch (Exception ex) { probe = "识别失败：" + ex.Message; }
-
-                    NativeItem save = new NativeItem(curInLib ? "保存：更新本车记录" : "保存：存入本车（新车入库）", probe);
-                    save.Activated += delegate { StoreCurrent(); pendingRebuild = true; };
-                    mainMenu.Add(save);
-
-                    NativeItem giveBack = new NativeItem("回收：让这辆车离场", "车库记录保留，只是把它从世界里收走");
-                    giveBack.Activated += delegate { ReturnCurrent(); pendingRebuild = true; };
-                    mainMenu.Add(giveBack);
-
-                    NativeItem repair = new NativeItem("修复：整车修好、油加满", "顺手清干净、洗车，不用跑改装店");
-                    repair.Activated += delegate { RepairCurrent(); pendingRebuild = true; };
-                    mainMenu.Add(repair);
-
-                    NativeItem unlock = new NativeItem("改装解锁：装好改装套件",
-                        "改装店里锁着的部件（引擎最高级 / 尾翼 / 涡轮…）先装一次套件，多数就会开");
-                    Vehicle uv = curV;
-                    unlock.Activated += delegate
-                    {
-                        try
-                        {
-                            uv.Mods.InstallModKit();
-                            Notify("~g~改装套件已装好，进改装店看看是否解锁");
-                        }
-                        catch (Exception ex) { Notify("~r~装套件失败：" + ex.Message); }
-                    };
-                    mainMenu.Add(unlock);
 
                     bool favNow = curRec != null && curRec.Fav == 1;
                     NativeItem favIt = new NativeItem(favNow ? "★ 取消收藏本车" : "☆ 收藏本车（进「收藏车辆」页）",
@@ -1301,11 +1274,23 @@ public class CarShare : Script
                     catch { }
                     mainMenu.Add(favIt);
 
-                    NativeItem show = new NativeItem("展示：开关车门 / 引擎盖 / 后备箱", "回车＝进展示页，站着看车开门");
-                    show.Activated += delegate { view = 9; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
-                    mainMenu.Add(show);
+                    NativeItem save = new NativeItem(curInLib ? "保存：更新本车记录" : "保存：存入本车（新车入库）", probe);
+                    save.Activated += delegate { StoreCurrent(); pendingRebuild = true; };
+                    mainMenu.Add(save);
+
+                    NativeItem giveBack = new NativeItem("回收：让这辆车离场", "车库记录保留，只是把它从世界里收走");
+                    giveBack.Activated += delegate { ReturnCurrent(); pendingRebuild = true; };
+                    mainMenu.Add(giveBack);
+
+                    NativeItem repair = new NativeItem("修复：整车修好、油加满", "顺手清干净、洗车，不用跑改装店");
+                    repair.Activated += delegate { RepairCurrent(); pendingRebuild = true; };
+                    mainMenu.Add(repair);
 
                     mainMenu.Add(new NativeSeparatorItem());
+
+                    NativeItem show = new NativeItem("展示：部件 / 引擎 / 车灯 / 敞篷", "回车＝进展示页，站着摆车");
+                    show.Activated += delegate { view = 9; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
+                    mainMenu.Add(show);
 
                     NativeItem del = new NativeItem("⚠ 危险操作：删除本车…",
                         curRec != null ? "进下一页还要连按两次才真删，3 秒内有效" : "先坐进一台已入库的车");
@@ -1326,6 +1311,12 @@ public class CarShare : Script
                     catch { }
                     mainMenu.Add(del);
                 }
+
+                mainMenu.Add(new NativeSeparatorItem());
+
+                NativeItem back7 = new NativeItem("← 返回车库", "回主菜单（手柄 B / 鼠标右键也行）");
+                back7.Activated += delegate { view = 0; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
+                mainMenu.Add(back7);
 
                 mainMenu.SelectedIndexChanged += OnMenuSelection;
                 pool.Add(mainMenu);
@@ -1359,14 +1350,9 @@ public class CarShare : Script
                 return;
             }
 
-            // 展示页：开关车门 / 引擎盖 / 后备箱
+            // 展示页（三级入口）：部件 / 引擎 / 车灯 / 敞篷
             if (view == 9)
             {
-                NativeItem back9 = new NativeItem("← 返回当前车辆", "回到上一页");
-                back9.Activated += delegate { view = 7; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
-                mainMenu.Add(back9);
-                mainMenu.Add(new NativeSeparatorItem());
-
                 if (!inCar || curV == null)
                 {
                     mainMenu.Add(new NativeItem("现在没坐车", "展示功能作用在你坐着的这台车上"));
@@ -1374,12 +1360,94 @@ public class CarShare : Script
                 else
                 {
                     int veh = curV.Handle;
-                    mainMenu.Add(MakeDoorItem(veh, 0, "打开驾驶侧前门"));
-                    mainMenu.Add(MakeDoorItem(veh, 1, "打开副驾门"));
-                    mainMenu.Add(MakeDoorItem(veh, 2, "打开左后门"));
-                    mainMenu.Add(MakeDoorItem(veh, 3, "打开右后门"));
-                    mainMenu.Add(MakeDoorItem(veh, 4, "打开引擎盖"));
-                    mainMenu.Add(MakeDoorItem(veh, 5, "打开后备箱"));
+
+                    NativeItem parts = new NativeItem("部件：车门 / 引擎盖 / 后备箱", "回车＝进部件页，逐个开");
+                    parts.Activated += delegate { view = 10; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
+                    mainMenu.Add(parts);
+
+                    bool engOn = false;
+                    try { engOn = Function.Call<bool>(Hash.GET_IS_VEHICLE_ENGINE_RUNNING, veh); } catch { }
+                    NativeItem eng = new NativeItem(engOn ? "引擎：熄火（当前 着车）" : "引擎：打着（当前 熄火）",
+                        "原地着车可以听声、看排气；下车前记得熄火");
+                    eng.Activated += delegate
+                    {
+                        try
+                        {
+                            Function.Call(Hash.SET_VEHICLE_ENGINE_ON, veh, !engOn, true, false);
+                            Notify(engOn ? "~y~引擎已熄火" : "~g~引擎已打着");
+                        }
+                        catch (Exception ex) { Notify("~r~操作失败：" + ex.Message); }
+                        pendingRebuild = true;
+                    };
+                    mainMenu.Add(eng);
+
+                    int ls = 0;
+                    try { ls = Function.Call<int>(Hash.GET_VEHICLE_LIGHTS_STATE, veh); } catch { }
+                    NativeItem lights = new NativeItem(ls == 0 ? "车灯：打开（当前 关）" : "车灯：关掉（当前 开）",
+                        "地库 / 夜里看车灯效果用");
+                    lights.Activated += delegate
+                    {
+                        try
+                        {
+                            Function.Call(Hash.SET_VEHICLE_FULLBEAM, veh, false);
+                            Function.Call(Hash.SET_VEHICLE_LIGHTS, veh, ls == 0 ? 1 : 0);
+                            Notify(ls == 0 ? "~g~车灯已打开" : "~y~车灯已关掉");
+                        }
+                        catch (Exception ex) { Notify("~r~操作失败：" + ex.Message); }
+                        pendingRebuild = true;
+                    };
+                    mainMenu.Add(lights);
+
+                    bool conv = false;
+                    try { conv = curV.IsConvertible; } catch { }
+                    int rs = 0;
+                    try { rs = Function.Call<int>(Hash.GET_CONVERTIBLE_ROOF_STATE, veh); } catch { }
+                    bool roofDown = rs >= 2;
+                    NativeItem roof = new NativeItem(!conv ? "敞篷：这台车没有可动车顶"
+                        : roofDown ? "敞篷：升起车顶（当前 收起）" : "敞篷：收起车顶（当前 升起）",
+                        conv ? "收起 / 升起要几秒，车停稳再操作" : "不是敞篷车，这一项用不上");
+                    roof.Enabled = conv;
+                    roof.Activated += delegate
+                    {
+                        try
+                        {
+                            Function.Call(Hash.SET_CONVERTIBLE_ROOF, veh, !roofDown);
+                            Notify(roofDown ? "~g~车顶升起中" : "~g~车顶收起中");
+                        }
+                        catch (Exception ex) { Notify("~r~操作失败：" + ex.Message); }
+                        pendingRebuild = true;
+                    };
+                    mainMenu.Add(roof);
+                }
+
+                mainMenu.Add(new NativeSeparatorItem());
+                NativeItem back9 = new NativeItem("← 返回当前车辆", "回上一页（手柄 B / 鼠标右键也行）");
+                back9.Activated += delegate { view = 7; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
+                mainMenu.Add(back9);
+
+                mainMenu.SelectedIndexChanged += OnMenuSelection;
+                pool.Add(mainMenu);
+                if (wasVisible) { mainMenu.Visible = true; mainMenu.SelectedIndex = 0; }
+                Log("menu built (showcase hub view)");
+                return;
+            }
+
+            // 部件页：逐个开关车门 / 引擎盖 / 后备箱
+            if (view == 10)
+            {
+                if (!inCar || curV == null)
+                {
+                    mainMenu.Add(new NativeItem("现在没坐车", "先坐进一台车"));
+                }
+                else
+                {
+                    int veh = curV.Handle;
+                    mainMenu.Add(MakeDoorItem(veh, 0, "驾驶侧前门"));
+                    mainMenu.Add(MakeDoorItem(veh, 1, "副驾门"));
+                    mainMenu.Add(MakeDoorItem(veh, 2, "左后门"));
+                    mainMenu.Add(MakeDoorItem(veh, 3, "右后门"));
+                    mainMenu.Add(MakeDoorItem(veh, 4, "引擎盖"));
+                    mainMenu.Add(MakeDoorItem(veh, 5, "后备箱"));
                     mainMenu.Add(new NativeSeparatorItem());
 
                     NativeItem allOpen = new NativeItem("全部打开（含后门 / 尾门）", "一口气全开，适合拍照");
@@ -1399,10 +1467,15 @@ public class CarShare : Script
                     mainMenu.Add(allShut);
                 }
 
+                mainMenu.Add(new NativeSeparatorItem());
+                NativeItem back10 = new NativeItem("← 返回展示", "回上一页（手柄 B / 鼠标右键也行）");
+                back10.Activated += delegate { view = 9; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
+                mainMenu.Add(back10);
+
                 mainMenu.SelectedIndexChanged += OnMenuSelection;
                 pool.Add(mainMenu);
                 if (wasVisible) { mainMenu.Visible = true; mainMenu.SelectedIndex = 0; }
-                Log("menu built (showcase view)");
+                Log("menu built (parts view)");
                 return;
             }
 
@@ -1728,15 +1801,15 @@ public class CarShare : Script
         mainMenu.Add(dummy);
     }
 
-    // 展示页用的单个车门：回车＝打开，再按「全部关上」收回去
+    // 展示页用的单个部件：回车＝立刻打开（收回用「全部关上」或再点一次）
     private NativeItem MakeDoorItem(int veh, int door, string title)
     {
-        NativeItem it = new NativeItem(title, "回车＝立刻打开（门 / 引擎盖 / 后备箱编号 " + door + "）");
-        int d = door; int h = veh;
+        NativeItem it = new NativeItem("打开 · " + title, "回车＝立刻弹开；收回用下面「全部关上」");
+        int d = door; int h = veh; string nm = title;
         it.Activated += delegate
         {
             SetDoorOpen(h, d, true);
-            Notify("~g~" + title);
+            Notify("~g~已打开：" + nm);
         };
         return it;
     }
@@ -1875,7 +1948,12 @@ public class CarShare : Script
             int btn = ReadPadButtons();
             bool keyDown = (btn & padKeyMask) != 0;
             bool wasDown = (prevPadBtn & padKeyMask) != 0;
+            bool bDown = (btn & 0x2000) != 0;          // B 键（XInput 原始位，不受游戏内语境影响）
+            bool bWasDown = (prevPadBtn & 0x2000) != 0;
             prevPadBtn = btn;
+
+            // 菜单开着时 B = 返回上一级
+            if (menuOpen && bDown && !bWasDown && Game.GameTime >= navLockUntil) GoBack();
 
             bool modDown;
             if (padModMask == 0)
@@ -1911,6 +1989,31 @@ public class CarShare : Script
         catch (Exception ex) { Log("pad: " + ex.Message); }
     }
 
+    // 手柄 B / 鼠标右键 = 返回上一级；已经在主菜单就关掉菜单
+    private void GoBack()
+    {
+        if (mainMenu == null || !mainMenu.Visible) return;
+        if (view == 0)
+        {
+            mainMenu.Visible = false;
+            view = 0;
+            return;
+        }
+
+        int next;
+        switch (view)
+        {
+            case 10: next = 9; break;
+            case 9: next = 7; break;
+            case 6: next = 7; pendingDestroy = null; break;
+            case 5: next = 4; break;
+            default: next = 0; break;
+        }
+        view = next;
+        pendingRebuild = true;
+        navLockUntil = Game.GameTime + 200;
+    }
+
     private void OnTick(object sender, EventArgs e)
     {
         try
@@ -1926,6 +2029,40 @@ public class CarShare : Script
             }
 
             HandleGamepad();
+
+            // 手柄 B / 鼠标右键 = 返回上一级
+            if (mainMenu != null && mainMenu.Visible)
+            {
+                Game.DisableControlThisFrame(GTA.Control.Aim);
+                Game.DisableControlThisFrame(GTA.Control.FrontendPauseAlternate);
+                bool cancel = Game.IsControlJustPressed(GTA.Control.FrontendCancel)
+                           || Function.Call<bool>(Hash.IS_DISABLED_CONTROL_JUST_PRESSED, 0, (int)GTA.Control.Aim);
+                if (cancel && Game.GameTime >= navLockUntil) GoBack();
+            }
+            menuWasVisible = mainMenu != null && mainMenu.Visible;
+
+            // 坐进任何车都顺手补一次改装套件：改装店的引擎最高级 / 尾翼等因此默认就是开的
+            if (Game.GameTime - lastKitCheck > 500)
+            {
+                lastKitCheck = Game.GameTime;
+                Ped kp = Game.Player.Character;
+                if (kp != null && kp.Exists() && kp.IsInVehicle() && kp.CurrentVehicle != null && kp.CurrentVehicle.Exists())
+                {
+                    Vehicle kv = kp.CurrentVehicle;
+                    int kh = kv.Handle;
+                    if (!kitDone.Contains(kh))
+                    {
+                        int kit = 0;
+                        try { kit = Function.Call<int>(Hash.GET_VEHICLE_MOD_KIT, kh); } catch { }
+                        if (kit == 0)
+                        {
+                            try { kv.Mods.InstallModKit(); } catch { }
+                        }
+                        if (kitDone.Count > 300) kitDone.Clear();
+                        kitDone.Add(kh);
+                    }
+                }
+            }
 
             // 自定义车漆下一帧再补一次，防止被套件/修复刷掉
             if (pendingPaint.Count > 0)
