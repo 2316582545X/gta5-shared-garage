@@ -91,6 +91,8 @@ public class CarShare : Script
     // 展示页的开关状态只记在菜单里，不去读 native（Enhanced 上读引擎/车灯/敞篷状态会崩）
     private int showTarget = 0;      // 展示页的单项页：1=引擎 2=车灯 3=敞篷
     private int modSlot = 0;         // 改装页正在看的槽（VehicleModType 的整数值）
+    private int holdIdx = -1;        // 重建菜单后光标要停在的行；-1 = 第 0 行
+    private int slotRow = 0;         // 改装槽列表里，当前这一槽在第几行
 
     // ---------------- 手柄触发 ----------------
     // 十字键在原版全被占用（上=电话、下=角色轮盘、左右=电台），拿它当开关会连菜单导航一起顶掉；
@@ -1328,7 +1330,7 @@ public class CarShare : Script
                 mainMenu.Add(new NativeSeparatorItem());
 
                 NativeItem back7 = new NativeItem("← 返回车库", "回主菜单（手柄 B / 鼠标右键也行）");
-                back7.Activated += delegate { view = 0; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
+                back7.Activated += delegate { view = 0; holdIdx = 1; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
                 mainMenu.Add(back7);
 
                 mainMenu.SelectedIndexChanged += OnMenuSelection;
@@ -1342,7 +1344,7 @@ public class CarShare : Script
             if (view == 8)
             {
                 NativeItem back8 = new NativeItem("← 返回车库", "回到主菜单");
-                back8.Activated += delegate { view = 0; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
+                back8.Activated += delegate { view = 0; holdIdx = 1; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
                 mainMenu.Add(back8);
                 mainMenu.Add(new NativeSeparatorItem());
 
@@ -1543,6 +1545,7 @@ public class CarShare : Script
                     try { m12.InstallModKit(); } catch { }
 
                     int added = 0;
+                    int row = 0;
                     foreach (VehicleModType t in ModOrder)
                     {
                         int cnt = 0, cur = -1;
@@ -1556,31 +1559,16 @@ public class CarShare : Script
                             }
                         }
                         catch { }
-                        if (cnt <= 0) continue;
+                        if (cnt <= 1) continue;                    // 只有原厂一档＝没得选，不占位置
                         added++;
                         VehicleModType tt = t;
+                        if ((int)tt == modSlot) slotRow = row;      // 记住这一行，回来时光标停这儿
                         NativeItem it = new NativeItem(ModName(tt) + "（" + cnt + " 档" + (cur >= 0 ? " · 现 " + (cur + 1) : " · 原厂") + "）",
-                            "回车＝列出这一项所有档位，直接装，不看改装店的锁");
-                        it.Activated += delegate { modSlot = (int)tt; view = 13; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
+                            "回车＝列出这一项所有档位，光标停在哪档车上就变哪档");
+                        it.Activated += delegate { modSlot = (int)tt; view = 13; pendingRebuild = true; holdIdx = -1; navLockUntil = Game.GameTime + 200; };
                         mainMenu.Add(it);
+                        row++;
                     }
-
-                    // 涡轮是个开关件，单独一行
-                    bool turboOn = false;
-                    try { turboOn = m12[VehicleToggleModType.Turbo].IsInstalled; } catch { }
-                    NativeItem turbo = new NativeItem("涡轮：" + (turboOn ? "已装（回车拆掉）" : "未装（回车装上）"), "开关类改装件");
-                    turbo.Activated += delegate
-                    {
-                        try
-                        {
-                            m12[VehicleToggleModType.Turbo].IsInstalled = !turboOn;
-                            Notify(turboOn ? "~y~涡轮已拆掉" : "~g~涡轮已装上");
-                            SaveAfterMod(v12);
-                        }
-                        catch (Exception ex) { Notify("~r~失败：" + ex.Message); }
-                        pendingRebuild = true;
-                    };
-                    mainMenu.Add(turbo);
 
                     if (added == 0)
                         mainMenu.Add(new NativeItem("这台车没有可用改装槽", "套件装不上或这台车本身就是纯外观件车型"));
@@ -1588,17 +1576,17 @@ public class CarShare : Script
 
                 mainMenu.Add(new NativeSeparatorItem());
                 NativeItem back12 = new NativeItem("← 返回当前车辆", "回上一页（手柄 B / 鼠标右键也行）");
-                back12.Activated += delegate { view = 7; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
+                back12.Activated += delegate { view = 7; pendingRebuild = true; holdIdx = 6; navLockUntil = Game.GameTime + 200; };
                 mainMenu.Add(back12);
 
                 mainMenu.SelectedIndexChanged += OnMenuSelection;
                 pool.Add(mainMenu);
-                if (wasVisible) { mainMenu.Visible = true; mainMenu.SelectedIndex = 0; }
+                if (wasVisible) { mainMenu.Visible = true; mainMenu.SelectedIndex = holdIdx >= 0 ? holdIdx : 0; }
                 Log("menu built (tune view)");
                 return;
             }
 
-            // 某一个改装槽的所有档位
+            // 某一个改装槽的所有档位（光标停在哪档，车当场就变成哪档）
             if (view == 13)
             {
                 if (!inCar || curV == null)
@@ -1621,28 +1609,45 @@ public class CarShare : Script
                     }
                     catch { }
 
-                    NativeItem stock = new NativeItem("原厂 / 不装" + (cur < 0 ? "　✓ 现在是这个" : ""), "把这一项拆回原厂状态");
-                    stock.Activated += delegate { ApplyMod(v13, t13, -1); };
+                    NativeItem stock = new NativeItem("原厂 / 不装" + (cur < 0 ? "　✓ 现在是这个" : ""), "光标停这儿就是把这一项拆回原厂");
                     mainMenu.Add(stock);
 
                     for (int i = 0; i < cnt; i++)
                     {
-                        int idx = i;
                         NativeItem it = new NativeItem("第 " + (i + 1) + " 档" + (cur == i ? "　✓ 现在是这个" : ""),
-                            "回车＝装上，离开这页就能看到效果");
-                        it.Activated += delegate { ApplyMod(v13, t13, idx); };
+                            "回车＝定下来并写回车库记录；只是移动光标也会实时换上去");
                         mainMenu.Add(it);
                     }
                 }
 
                 mainMenu.Add(new NativeSeparatorItem());
                 NativeItem back13 = new NativeItem("← 返回改装列表", "回上一页（手柄 B / 鼠标右键也行）");
-                back13.Activated += delegate { view = 12; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
+                back13.Activated += delegate { view = 12; pendingRebuild = true; holdIdx = slotRow; navLockUntil = Game.GameTime + 200; };
                 mainMenu.Add(back13);
 
                 mainMenu.SelectedIndexChanged += OnMenuSelection;
                 pool.Add(mainMenu);
-                if (wasVisible) { mainMenu.Visible = true; mainMenu.SelectedIndex = 0; }
+
+                // 光标一动就套上那档（不写盘），跟改装店一样的实时预览
+                Vehicle pv13 = curV;
+                VehicleModType pt13 = (VehicleModType)modSlot;
+                mainMenu.SelectedIndexChanged += delegate
+                {
+                    try
+                    {
+                        int i = mainMenu.SelectedIndex;
+                        if (!inCar || pv13 == null || !pv13.Exists()) return;
+                        VehicleModCollection mm = pv13.Mods;
+                        if (!mm.Contains(pt13)) return;
+                        VehicleMod mod = mm[pt13];
+                        int want = i - 1;                       // 0 是原厂行
+                        if (want > mod.Count - 1) return;       // 落到分隔别/返回行，不动
+                        if (mod.Index != want) mod.Index = want;
+                    }
+                    catch { }
+                };
+
+                if (wasVisible) { mainMenu.Visible = true; mainMenu.SelectedIndex = holdIdx >= 0 ? holdIdx : 0; }
                 Log("menu built (tune slot view " + modSlot + ")");
                 return;
             }
@@ -2171,17 +2176,18 @@ public class CarShare : Script
         int next;
         switch (view)
         {
-            case 13: next = 12; break;
-            case 12: next = 7; break;
-            case 11: next = 9; break;
-            case 10: next = 9; break;
-            case 9: next = 7; break;
-            case 6: next = 7; pendingDestroy = null; break;
-            case 5: next = 4; break;
-            default: next = 0; break;
+            case 13: next = 12; holdIdx = slotRow; break;
+            case 12: next = 7; holdIdx = 6; break;      // 回到「改装」那一行
+            case 11: next = 9; holdIdx = showTarget; break;
+            case 10: next = 9; holdIdx = 0; break;
+            case 9: next = 7; holdIdx = 5; break;
+            case 6: next = 7; pendingDestroy = null; holdIdx = 7; break;   // 回「危险操作」行
+            case 5: next = 4; holdIdx = 0; break;
+            default: next = 0; holdIdx = 1; break;      // 回主菜单停在「当前车辆」那行
         }
         view = next;
         pendingRebuild = true;
+        mainMenu.Visible = true;                        // 别让游戏顺手把菜单关掉
         navLockUntil = Game.GameTime + 200;
     }
 
@@ -2375,7 +2381,9 @@ public class CarShare : Script
                 Game.DisableControlThisFrame(GTA.Control.PhoneDown);
                 Game.DisableControlThisFrame(GTA.Control.PhoneLeft);
                 Game.DisableControlThisFrame(GTA.Control.PhoneRight);
-                if (mainMenu.SelectedIndex != 0) mainMenu.SelectedIndex = 0;
+                int tgt = holdIdx >= 0 ? holdIdx : 0;
+                if (tgt > mainMenu.Items.Count - 1) tgt = 0;
+                if (mainMenu.SelectedIndex != tgt) mainMenu.SelectedIndex = tgt;
             }
 
             if (pool != null) pool.Process();
