@@ -70,6 +70,7 @@ public class CarShare : Script
     private readonly Dictionary<string, int> active = new Dictionary<string, int>();
     private readonly Dictionary<int, BlipRec> blips = new Dictionary<int, BlipRec>();
     private int lastBlipSync = 0;
+    private readonly System.Diagnostics.Stopwatch sw = new System.Diagnostics.Stopwatch();
     private readonly List<PaintJob> pendingPaint = new List<PaintJob>();
     private readonly List<PaintJob> pendingApply = new List<PaintJob>();
     private string dataDir = "";
@@ -1260,22 +1261,6 @@ public class CarShare : Script
                     }
                     catch (Exception ex) { probe = "识别失败：" + ex.Message; }
 
-                    // 每次打开这页都补一次套件（只写不改），再把尾翼/引擎/刹车的可选件数读出来做体检
-                    try { curV.Mods.InstallModKit(); } catch { }
-                    string kitProbe = "";
-                    try
-                    {
-                        VehicleModCollection vm = curV.Mods;
-                        int sp = 0, en = 0, br = 0;
-                        if (vm.Contains(VehicleModType.Spoilers)) sp = vm[VehicleModType.Spoilers].Count;
-                        if (vm.Contains(VehicleModType.Engine)) en = vm[VehicleModType.Engine].Count;
-                        if (vm.Contains(VehicleModType.Brakes)) br = vm[VehicleModType.Brakes].Count;
-                        kitProbe = " · 可选件 尾翼" + sp + " / 引擎" + en + " / 刹车" + br;
-                        Log("kit probe " + curV.Model.Hash + "/" + curV.Mods.LicensePlate + ": spoiler=" + sp + " engine=" + en + " brake=" + br);
-                    }
-                    catch (Exception ex) { kitProbe = " · 可选件读取失败"; Log("kit probe err: " + ex.Message); }
-                    probe += kitProbe;
-
                     bool favNow = curRec != null && curRec.Fav == 1;
                     NativeItem favIt = new NativeItem(favNow ? "★ 取消收藏本车" : "☆ 收藏本车（进「收藏车辆」页）",
                         curRec != null ? "收藏的车只出现在主菜单的「收藏车辆」里，不再混进普通列表" : "先坐进一台已入库的车");
@@ -2308,7 +2293,7 @@ public class CarShare : Script
     {
         try
         {
-            if (pendingRebuild) { pendingRebuild = false; BuildMenus(); }
+            if (pendingRebuild) { pendingRebuild = false; sw.Restart(); BuildMenus(); sw.Stop(); if (sw.ElapsedMilliseconds >= 8) Log("slow build " + sw.ElapsedMilliseconds + "ms view=" + view + " cars=" + cars.Count); }
 
             // 危险操作页的确认窗口：超时自动取消（不重建菜单，避免把光标顶回第一行）
             if (view == 6 && pendingDestroy != null && Game.GameTime > confirmUntil)
@@ -2358,20 +2343,24 @@ public class CarShare : Script
                 Game.DisableControlThisFrame(GTA.Control.PhoneOption);
                 Game.DisableControlThisFrame(GTA.Control.CharacterWheel);
             }
-            if (Game.GameTime - lastBlipSync > 500)
+            if (Game.GameTime - lastBlipSync > 2000)
             {
                 lastBlipSync = Game.GameTime;
-                SyncBlips();
+                sw.Restart(); SyncBlips(); sw.Stop();
+                if (sw.ElapsedMilliseconds >= 8) Log("slow blip " + sw.ElapsedMilliseconds + "ms");
             }
 
             if (pendingApply.Count > 0)
             {
+                sw.Restart();
                 for (int i = pendingApply.Count - 1; i >= 0; i--)
                 {
                     PaintJob pj = pendingApply[i];
                     if (pj != null && pj.V != null && pj.V.Exists()) ReapplyAll(pj.V, pj.Rec);
                     pendingApply.RemoveAt(i);
                 }
+                sw.Stop();
+                if (sw.ElapsedMilliseconds >= 8) Log("slow apply " + sw.ElapsedMilliseconds + "ms");
             }
 
 
