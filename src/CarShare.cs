@@ -1642,28 +1642,11 @@ public class CarShare : Script
                 mainMenu.SelectedIndexChanged += OnMenuSelection;
                 pool.Add(mainMenu);
 
-                // 光标一动就套上那档（不写盘），跟改装店一样的实时预览
-                // 只有外观件才做「光标一动就换上」的实时预览；引擎/刹车/变速箱这种
-                // 数据件必须回车才装（用户要求），也避免来回切档搞出奇怪的数值问题
-                Vehicle pv13 = curV;
-                VehicleModType pt13 = (VehicleModType)modSlot;
-                bool previewLive = IsVisualMod(pt13);
-                mainMenu.SelectedIndexChanged += delegate
-                {
-                    if (!previewLive) return;
-                    try
-                    {
-                        int i = mainMenu.SelectedIndex;
-                        if (!inCar || pv13 == null || !pv13.Exists()) return;
-                        VehicleModCollection mm = pv13.Mods;
-                        if (!mm.Contains(pt13)) return;
-                        VehicleMod mod = mm[pt13];
-                        int want = i - 1;                       // 0 是原厂行
-                        if (want > mod.Count - 1) return;       // 落到分隔别/返回行，不动
-                        if (mod.Index != want) mod.Index = want;
-                    }
-                    catch { }
-                };
+                // 这里不再做"光标一动就换件"的实时预览：
+                // 那是光标事件里偷偷写 SET_VEHICLE_MOD，跟回车写入互相打架，
+                // 菜单一重建（光标被设到第 0 行「原厂/不装」）就把刚装的件拆掉，
+                // 表现就是"改了尾翼/引擎盖没生效，过一会儿还自己变回去"。
+                // 现在只有回车会写，写完立刻回读并落库，行为可预测。
 
                 if (wasVisible) { mainMenu.Visible = true; mainMenu.SelectedIndex = holdIdx >= 0 ? holdIdx : 0; }
                 Log("menu built (tune slot view " + modSlot + ")");
