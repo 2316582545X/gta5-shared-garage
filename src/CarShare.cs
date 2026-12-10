@@ -96,6 +96,12 @@ public class CarShare : Script
     private int slotRow = 0;         // 改装槽列表里，当前这一槽在第几行
     private int lastSeenVehHandle = 0;               // 上一帧坐着的车，用来在"刚上车"时把库里记录套回去
     private List<DelayedApply> delayed = new List<DelayedApply>();   // 叫车后延迟重套，防止 GTA 冲掉改装
+    // 刚写完的改装件持续盯一段时间：GTA 有时会在几帧后把它刷回原值，发现不一致就再写
+    private Vehicle fixV = null;
+    private VehicleModType fixT = VehicleModType.Spoilers;
+    private int fixIdx = -1;
+    private int fixTries = 0;
+    private int fixDue = 0;
 
     // ---------------- 手柄触发 ----------------
     // 十字键在原版全被占用（上=电话、下=角色轮盘、左右=电台），拿它当开关会连菜单导航一起顶掉；
@@ -612,11 +618,8 @@ public class CarShare : Script
         {
             if (v == null || !v.Exists()) return;
 
-            // 性能件（引擎/刹车/变速箱/装甲）不用用户点，入库时直接顶到最高档再记录
-            // 注意：这里不再调 InstallModKit —— 装套件会把车上现有的改装件重置成默认，
-            // 存一次车就等于把刚改的东西抹掉一次
-            MaxOutPerformance(v);
-
+            // 这里不再自动满改性能件：满改只走「一键性能满改」手动项，
+            // 也不要再调 InstallModKit —— 装套件会把车上现有的改装件重置成默认
             CarRec r = Capture(v);
 
             int found = -1;
@@ -2405,10 +2408,6 @@ public class CarShare : Script
             int before = -99;
             try { if (m.Contains(t)) before = m[t].Index; } catch { }
 
-            // 顺序很重要：先把性能件顶满（内部会装套件），再写当前这一件。
-            // 反过来的话，装套件那一下会把刚写进去的改装件重置掉 —— 这就是"改成第4档，退出再看还是第3档"的原因
-            MaxOutPerformance(v);
-
             int back = -99;
             if (idx < 0)
             {
@@ -2428,6 +2427,9 @@ public class CarShare : Script
 
             bool saved = SaveAfterMod(v);
             Log("apply " + ModName(t) + " want=" + idx + " got=" + back + " cnt=" + cnt + " before=" + before + " saved=" + saved);
+
+            // 从这一刻起盯住这件，被刷回去就重写（最多 6 次）
+            fixV = v; fixT = t; fixIdx = idx; fixTries = 0; fixDue = Game.GameTime + 120;
 
             Notify("~g~" + ModName(t) + " → " + (idx < 0 ? "原厂" : "第 " + (idx + 1) + " 档") + (saved ? "" : "（这台车还没入库，先按「保存」）"));
         }
@@ -2461,6 +2463,31 @@ public class CarShare : Script
         try
         {
             if (pendingRebuild) { pendingRebuild = false; sw.Restart(); BuildMenus(); sw.Stop(); if (sw.ElapsedMilliseconds >= 8) Log("slow build " + sw.ElapsedMilliseconds + "ms view=" + view + " cars=" + cars.Count); }
+
+            // 刚写完的改装件盯 6 次（每次间隔 120ms）：被游戏刷回原值就再写一遍
+            if (fixV != null && Game.GameTime >= fixDue)
+            {
+                if (!fixV.Exists()) { fixV = null; }
+                else if (fixTries >= 6) { Log("mod fix giveup " + ModName(fixT) + " want=" + fixIdx); fixV = null; }
+                else
+                {
+                    try
+                    {
+                        VehicleModCollection mf = fixV.Mods;
+                        int curF = -99;
+                        if (mf.Contains(fixT)) curF = mf[fixT].Index;
+                        if (curF == fixIdx) { Log("mod ok " + ModName(fixT) + " idx=" + fixIdx); fixV = null; }
+                        else
+                        {
+                            if (mf.Contains(fixT)) mf[fixT].Index = fixIdx;
+                            fixTries++;
+                            fixDue = Game.GameTime + 120;
+                            Log("mod refix " + ModName(fixT) + " try=" + fixTries + " cur=" + curF + " want=" + fixIdx);
+                        }
+                    }
+                    catch (Exception ex) { Log("mod fix err " + ex.Message); fixV = null; }
+                }
+            }
 
             // 叫车后延迟重套几次：刚刷出来的车模型还在流式加载，太早写改装会被游戏冲回默认
             if (delayed.Count > 0)
@@ -2638,9 +2665,6 @@ public class CarShare : Script
                 bool on = (r.Toggles & (1 << (int)tt)) != 0;
                 try { m[tt].IsInstalled = on; } catch { }
             }
-
-            // 3.5) 性能件一律顶满（叫车时也保证是满改，老记录里存的是低级件也没关系）
-            MaxOutPerformance(v);
 
             // 4) 车窗 / 涂装 / 胎烟 / 氖光 / 附加件
             m.WindowTint = (VehicleWindowTint)r.Tint;
