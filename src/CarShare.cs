@@ -1606,6 +1606,11 @@ public class CarShare : Script
                 catch { }
                 mainMenu.Add(favEntry);
             }
+            else
+            {
+                // 没有收藏也留一行占位，菜单结构固定，不会时有时无
+                mainMenu.Add(new NativeItem("★ 收藏车辆（0）", "坐进一台车 → 当前车辆 → ☆ 收藏本车"));
+            }
 
             // ③ 分类入口：摩托 / 飞行器 / 船艇 / 按品牌
             bool anyCat = false;
