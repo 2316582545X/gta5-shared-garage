@@ -13,7 +13,7 @@ using LemonUI.Menus;
 
 // ============================================================
 //  共享车库 CarShare —— 三人共用，随时存车、随时叫车、随时还车
-//  键盘 F6 / 手柄 LB + 十字键上：菜单（存车 / 叫车 / 归还 / 删除）
+//  键盘 F6 / 手柄 LB + Y：菜单（存车 / 叫车 / 归还 / 删除）
 //  档名可在 scripts\CarShare\settings.txt 里改（pad / padmod / padkey）
 // ============================================================
 public class CarShare : Script
@@ -84,11 +84,12 @@ public class CarShare : Script
     private int navLockUntil = 0;  // 刚打开/切换视图时短暂锁住方向输入，避免开菜单就跳到最底下
 
     // ---------------- 手柄触发 ----------------
-    // 十字键在原版全部被占用（上=电话、下=角色轮盘、左右=电台），
-    // 所以默认用「LB + 十字键上」当开关，按下时压掉原版十字键功能。
+    // 十字键在原版全被占用（上=电话、下=角色轮盘、左右=电台），拿它当开关会连菜单导航一起顶掉；
+    // 所以用「LB + Y」当开关，按住 LB 期间压掉原版电话/角色轮盘，松开即恢复。
+    // 默认触发键：LB + Y（Y 不是菜单导航键，不会和菜单上下翻冲突）
     private bool padOn = true;
     private int padModMask = 0x0100;   // LB
-    private int padKeyMask = 0x0001;   // 十字键上
+    private int padKeyMask = 0x8000;   // Y
     private int prevPadBtn = 0;
     private bool padApiDead = false;
     private bool padLogged = false;
@@ -207,6 +208,31 @@ public class CarShare : Script
         }
     }
 
+    private static string ModName(int m)
+    {
+        if (m == 0x0100) return "LB";
+        if (m == 0x0200) return "RB";
+        if (m == 0x0040) return "LS";
+        if (m == 0x0080) return "RS";
+        if (m == 0x0020) return "BACK";
+        if (m == 0x0010) return "START";
+        if (m == 0) return "NONE";
+        return "LB";
+    }
+
+    private static string KeyName(int m)
+    {
+        if (m == 0x0001) return "UP";
+        if (m == 0x0002) return "DOWN";
+        if (m == 0x0004) return "LEFT";
+        if (m == 0x0008) return "RIGHT";
+        if (m == 0x1000) return "A";
+        if (m == 0x2000) return "B";
+        if (m == 0x4000) return "X";
+        if (m == 0x8000) return "Y";
+        return "Y";
+    }
+
     // UP / DOWN / LEFT / RIGHT / A / B / X / Y
     private static int KeyMask(string v)
     {
@@ -231,8 +257,8 @@ public class CarShare : Script
             File.WriteAllText(Path.Combine(dataDir, "settings.txt"),
                 "preview=" + (previewOn ? "1" : "0") + "\r\n"
                 + "pad=" + (padOn ? "1" : "0") + "\r\n"
-                + "padmod=LB\r\n"
-                + "padkey=UP\r\n"
+                + "padmod=" + ModName(padModMask) + "\r\n"
+                + "padkey=" + KeyName(padKeyMask) + "\r\n"
                 + "realname=" + (realNameOn ? "1" : "0") + "\r\n", new UTF8Encoding(false));
         }
         catch { }

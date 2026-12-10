@@ -11,7 +11,7 @@
 ## 功能
 
 - **F6 菜单**：存车 / 叫车 / 换车 / 修复 / 归还 / 删除当前车 / 重读
-- **手柄也能开（1.3.0）**：**LB + 十字键上**打开菜单，键盘 F6 同时保留。十字键在原版分别被电话、角色轮盘、电台占用，所以做成组合键：按住 LB 期间会压掉电话与角色轮盘，松开即恢复。档位可在 `settings.txt` 改（`padmod` 支持 LB / RB / LS / RS / BACK / START / NONE，`padkey` 支持 UP / DOWN / LEFT / RIGHT / A / B / X / Y）；`padmod=NONE` 时退回游戏自带的 PhoneUp 判定，适配非 XInput 手柄（如原生 DualSense）
+- **手柄也能开（1.3.0 / 1.4.1 改键）**：**LB + Y** 打开菜单，键盘 F6 同时保留；档位改在 `settings.txt`（`padmod` 支持 LB / RB / LS / RS / BACK / START / NONE，`padkey` 支持 UP / DOWN / LEFT / RIGHT / A / B / X / Y，改完重开游戏生效）。早期版本用「LB + 十字键上」，但十字键在原版是电话 / 角色轮盘 / 电台，既被原版功能抢，又会被菜单当成"往上翻"直接跳到最底下，所以默认改用 Y；`padmod=NONE` 时退回游戏自带的 PhoneUp 判定，适配非 XInput 手柄（如原生 DualSense）
 - **开菜单光标永远在第一行（1.4.0）**：用方向键当开关时，开菜单那一下会被 LemonUI 当成"往上翻"直接跳到最底下；现在打开后 250 ms 内压住方向输入并把光标按死在第一行
 - **分类视图（1.4.0）**：F6 一打开就是全部汽车，平铺直选；摩托 · 两轮 / 飞行器 / 船艇作为入口排在菜单最上面，回车切进该类视图，第一行 `← 返回车库`。不再用 LemonUI 子菜单，键鼠和手柄都能进
 - **一行一台车，只有车名**：不显示序号、车牌和角色标记，标题统一蓝色（光标所在行深蓝），右侧小字只留 `★`（当前这台）和 `在路上`
@@ -40,7 +40,7 @@
 2. 安装 [ScriptHookVDotNet 3](https://github.com/scripthookvdotnet/scripthookvdotnet/releases)（3.6.0 以上，本 mod 在 3.9.0 实测）
 3. 安装 [LemonUI 2.0（SHVDN3 版）](https://github.com/LemonUIbyLemon/LemonUI/releases)，把 `LemonUI.SHVDN3.dll` 放进 `scripts\`（需自行下载，本仓库不附带）
 4. 把 `CarShare.dll` 放进游戏目录的 `scripts\`
-5. 进游戏，按 **F6**（或手柄 **LB + 十字键上**）
+5. 进游戏，按 **F6**（或手柄 **LB + Y**）
 
 首次运行会自动创建 `scripts\CarShare\garage.txt`。
 
@@ -69,7 +69,7 @@ C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:library 
 
 ## 用法
 
-1. 坐进一辆车 → 按 F6（手柄：按住 LB 点十字键上）
+1. 坐进一辆车 → 按 F6（手柄：按住 LB 点 Y）
 2. 第一行 `存入当前车（新车入库）` / `更新当前车记录`，描述里显示这次会存进去的改装项数和颜色
 3. 之后在任何地方按 F6 → 选一台车 → 车刷在面前（菜单里方向键/摇杆导航由 LemonUI 接管）
 4. 坐在车上选别的车 = 换车（当前车自动进库）
@@ -111,7 +111,7 @@ v=<模型哈希>;p=<车牌>;...;o=<归属>;t=<入库时间>;cl=<车型大类>;mo
 preview=1        车辆预览开关
 pad=1            手柄触发总开关（0 = 只认键盘）
 padmod=LB        手柄组合键的修饰键：LB / RB / LS / RS / BACK / START / NONE
-padkey=UP        触发键：UP / DOWN / LEFT / RIGHT / A / B / X / Y
+padkey=Y         触发键：UP / DOWN / LEFT / RIGHT / A / B / X / Y（默认 Y）
 realname=1       菜单标题用 realnames.txt 里的真名（0 = 用游戏中文名）
 ```
 
@@ -123,9 +123,9 @@ realname=1       菜单标题用 realnames.txt 里的真名（0 = 用游戏中�
 
 **Shared Garage** — a single garage shared by all three protagonists in GTA V Story Mode.
 
-Press **F6** anywhere — or hold **LB and tap D-pad Up** on a gamepad — to store the car you're driving, spawn any stored car next to you, return it, repair it, or destroy it for good. Mods (50 slots + variations + toggle mods), wheel type, window tint, livery, tire smoke, neon, extras, plate style, and paint (including custom RGB) are all restored. Cars always come out of the garage fully repaired.
+Press **F6** anywhere — or hold **LB and tap Y** on a gamepad — to store the car you're driving, spawn any stored car next to you, return it, repair it, or destroy it for good. Mods (50 slots + variations + toggle mods), wheel type, window tint, livery, tire smoke, neon, extras, plate style, and paint (including custom RGB) are all restored. Cars always come out of the garage fully repaired.
 
-- Gamepad trigger: the D-pad is taken by phone / character wheel / radio, so it's a chord — while LB is held, those controls are suppressed and released on let-go. Rebinding in `settings.txt` (`pad` / `padmod` / `padkey`); `padmod=NONE` falls back to the game's own PhoneUp for non-XInput pads
+- Gamepad trigger: **LB + Y** by default — the D-pad is taken by phone / character wheel / radio and would also be read as menu navigation. Rebinding in `settings.txt` (`pad` / `padmod` / `padkey`); `padmod=NONE` falls back to the game's own PhoneUp for non-XInput pads
 - Optional real-name mapping via `scripts/CarShare/realnames.txt` (`modelHash<TAB>real name`): menu titles show the real car name, subtitle keeps the in-game localized name; toggle with `realname=1/0`
 
 - One car record per model+plate, shared across Michael / Franklin / Trevor (shown as M / F / T)
