@@ -88,9 +88,7 @@ public class CarShare : Script
     private int navLockUntil = 0;  // 刚打开/切换视图时短暂锁住方向输入，避免开菜单就跳到最底下
     private bool menuWasVisible = false;             // 上一帧菜单是否开着（给 B / 右键返回用）
     // 展示页的开关状态只记在菜单里，不去读 native（Enhanced 上读引擎/车灯/敞篷状态会崩）
-    private readonly Dictionary<int, bool> stEng = new Dictionary<int, bool>();
-    private readonly Dictionary<int, bool> stLit = new Dictionary<int, bool>();
-    private readonly Dictionary<int, bool> stRoof = new Dictionary<int, bool>();
+    private int showTarget = 0;      // 展示页的单项页：1=引擎 2=车灯 3=敞篷
 
     // ---------------- 手柄触发 ----------------
     // 十字键在原版全被占用（上=电话、下=角色轮盘、左右=电台），拿它当开关会连菜单导航一起顶掉；
@@ -1190,6 +1188,7 @@ public class CarShare : Script
                        : view == 7 ? "共享车库 · 当前车辆"
                        : view == 8 ? "共享车库 · 收藏"
                        : view == 9 ? "共享车库 · 展示"
+                       : view == 11 ? (showTarget == 1 ? "共享车库 · 展示 · 引擎" : showTarget == 2 ? "共享车库 · 展示 · 车灯" : "共享车库 · 展示 · 敞篷")
                        : view == 10 ? "共享车库 · 展示 · 部件"
                        : "共享车库";
                 mSub = "共 " + cars.Count + " 台";
@@ -1382,57 +1381,20 @@ public class CarShare : Script
                 {
                     int veh = curV.Handle;
 
-                    NativeItem parts = new NativeItem("部件：车门 / 引擎盖 / 后备箱", "回车＝进部件页，逐个开");
+                    NativeItem parts = new NativeItem("部件：车门 / 引擎盖 / 后备箱", "回车＝进部件页（照线上互动菜单排的，最后一个选项是「全部关上」）");
                     parts.Activated += delegate { view = 10; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
                     mainMenu.Add(parts);
 
-                    bool engOn = St(stEng, veh, true);     // 不做 native 读取，只看菜单里记的状态
-                    NativeItem eng = new NativeItem(engOn ? "引擎：熄火（当前 着车）" : "引擎：打着（当前 熄火）",
-                        "原地着车可以听声、看排气；下车前记得熄火");
-                    eng.Activated += delegate
-                    {
-                        try
-                        {
-                            Function.Call(Hash.SET_VEHICLE_ENGINE_ON, veh, !engOn, true, false);
-                            stEng[veh] = !engOn;
-                            Notify(engOn ? "~y~引擎已熄火" : "~g~引擎已打着");
-                        }
-                        catch (Exception ex) { Notify("~r~操作失败：" + ex.Message); }
-                        pendingRebuild = true;
-                    };
+                    NativeItem eng = new NativeItem("引擎：着车 / 熄火", "回车进去选；原地着车可以听怠速、看排气");
+                    eng.Activated += delegate { showTarget = 1; view = 11; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
                     mainMenu.Add(eng);
 
-                    bool lit = St(stLit, veh, false);
-                    NativeItem lights = new NativeItem(lit ? "车灯：关掉（当前 开）" : "车灯：打开（当前 关）",
-                        "地库 / 夜里看车灯效果用");
-                    lights.Activated += delegate
-                    {
-                        try
-                        {
-                            Function.Call(Hash.SET_VEHICLE_LIGHTS, veh, lit ? 0 : 1);
-                            stLit[veh] = !lit;
-                            Notify(lit ? "~y~车灯已关掉" : "~g~车灯已打开");
-                        }
-                        catch (Exception ex) { Notify("~r~操作失败：" + ex.Message); }
-                        pendingRebuild = true;
-                    };
+                    NativeItem lights = new NativeItem("车灯：开 / 关", "回车进去选；地库 / 夜里看灯效");
+                    lights.Activated += delegate { showTarget = 2; view = 11; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
                     mainMenu.Add(lights);
 
-                    bool roofDown = St(stRoof, veh, false);
-                    NativeItem roof = new NativeItem(roofDown ? "敞篷：升起车顶" : "敞篷：收起车顶",
-                        "敞篷车才有反应；收放要几秒，车停稳再按");
-                    roof.Activated += delegate
-                    {
-                        try
-                        {
-                            if (roofDown) Function.Call(Hash.RAISE_CONVERTIBLE_ROOF, veh, true);
-                            else Function.Call(Hash.LOWER_CONVERTIBLE_ROOF, veh, true);
-                            stRoof[veh] = !roofDown;
-                            Notify(roofDown ? "~g~车顶升起中" : "~g~车顶收起中（没反应说明不是敞篷车）");
-                        }
-                        catch (Exception ex) { Notify("~r~操作失败：" + ex.Message); }
-                        pendingRebuild = true;
-                    };
+                    NativeItem roof = new NativeItem("敞篷：收起 / 升起", "回车进去选；不是敞篷车按了没反应");
+                    roof.Activated += delegate { showTarget = 3; view = 11; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
                     mainMenu.Add(roof);
                 }
 
@@ -1458,29 +1420,29 @@ public class CarShare : Script
                 else
                 {
                     int veh = curV.Handle;
-                    mainMenu.Add(MakeDoorItem(veh, 0, "驾驶侧前门"));
-                    mainMenu.Add(MakeDoorItem(veh, 1, "副驾门"));
+                    mainMenu.Add(MakeDoorItem(veh, 0, "左前门"));
+                    mainMenu.Add(MakeDoorItem(veh, 1, "右前门"));
                     mainMenu.Add(MakeDoorItem(veh, 2, "左后门"));
                     mainMenu.Add(MakeDoorItem(veh, 3, "右后门"));
                     mainMenu.Add(MakeDoorItem(veh, 4, "引擎盖"));
                     mainMenu.Add(MakeDoorItem(veh, 5, "后备箱"));
                     mainMenu.Add(new NativeSeparatorItem());
 
-                    NativeItem allOpen = new NativeItem("全部打开（含后门 / 尾门）", "一口气全开，适合拍照");
-                    allOpen.Activated += delegate
-                    {
-                        for (int di = 0; di < 8; di++) SetDoorOpen(veh, di, true);
-                        Notify("~g~全部打开");
-                    };
-                    mainMenu.Add(allOpen);
-
-                    NativeItem allShut = new NativeItem("全部关上", "全部关回去，别忘记开车前关引擎盖");
+                    NativeItem allShut = new NativeItem("全部关上（None）", "线上的「None」就是这个，一键全关，开车前记得按");
                     allShut.Activated += delegate
                     {
                         for (int di = 0; di < 8; di++) SetDoorOpen(veh, di, false);
                         Notify("~g~全部关上");
                     };
                     mainMenu.Add(allShut);
+
+                    NativeItem allOpen = new NativeItem("全部打开", "一口气全开，适合拍照；行驶中门会自己关 / 掉");
+                    allOpen.Activated += delegate
+                    {
+                        for (int di = 0; di < 8; di++) SetDoorOpen(veh, di, true);
+                        Notify("~g~全部打开");
+                    };
+                    mainMenu.Add(allOpen);
                 }
 
                 mainMenu.Add(new NativeSeparatorItem());
@@ -1492,6 +1454,85 @@ public class CarShare : Script
                 pool.Add(mainMenu);
                 if (wasVisible) { mainMenu.Visible = true; mainMenu.SelectedIndex = 0; }
                 Log("menu built (parts view)");
+                return;
+            }
+
+            // 展示·单项页：引擎 / 车灯 / 敞篷，都只给「开」「关」两个动作，不读状态
+            if (view == 11)
+            {
+                if (!inCar || curV == null)
+                {
+                    mainMenu.Add(new NativeItem("现在没坐车", "先坐进一台车"));
+                }
+                else
+                {
+                    int veh = curV.Handle;
+
+                    if (showTarget == 1)
+                    {
+                        NativeItem on = new NativeItem("着车", "引擎起动，可以听怠速、看排气");
+                        on.Activated += delegate
+                        {
+                            try { Function.Call(Hash.SET_VEHICLE_ENGINE_ON, veh, true, true, false); Notify("~g~引擎已着车"); }
+                            catch (Exception ex) { Notify("~r~失败：" + ex.Message); }
+                        };
+                        mainMenu.Add(on);
+
+                        NativeItem off = new NativeItem("熄火", "关掉引擎；下车前按一下");
+                        off.Activated += delegate
+                        {
+                            try { Function.Call(Hash.SET_VEHICLE_ENGINE_ON, veh, false, true, false); Notify("~y~引擎已熄火"); }
+                            catch (Exception ex) { Notify("~r~失败：" + ex.Message); }
+                        };
+                        mainMenu.Add(off);
+                    }
+                    else if (showTarget == 2)
+                    {
+                        NativeItem on = new NativeItem("打开车灯", "地库、夜里看灯效");
+                        on.Activated += delegate
+                        {
+                            try { Function.Call(Hash.SET_VEHICLE_LIGHTS, veh, 1); Notify("~g~车灯已开"); }
+                            catch (Exception ex) { Notify("~r~失败：" + ex.Message); }
+                        };
+                        mainMenu.Add(on);
+
+                        NativeItem off = new NativeItem("关掉车灯", "恢复自动灯光");
+                        off.Activated += delegate
+                        {
+                            try { Function.Call(Hash.SET_VEHICLE_LIGHTS, veh, 0); Notify("~y~车灯已关"); }
+                            catch (Exception ex) { Notify("~r~失败：" + ex.Message); }
+                        };
+                        mainMenu.Add(off);
+                    }
+                    else
+                    {
+                        NativeItem down = new NativeItem("收起车顶", "敞篷车才会有动作，收放要几秒");
+                        down.Activated += delegate
+                        {
+                            try { Function.Call(Hash.LOWER_CONVERTIBLE_ROOF, veh, true); Notify("~g~车顶收起中"); }
+                            catch (Exception ex) { Notify("~r~失败：" + ex.Message); }
+                        };
+                        mainMenu.Add(down);
+
+                        NativeItem up = new NativeItem("升起车顶", "没反应说明这台车不是敞篷");
+                        up.Activated += delegate
+                        {
+                            try { Function.Call(Hash.RAISE_CONVERTIBLE_ROOF, veh, true); Notify("~g~车顶升起中"); }
+                            catch (Exception ex) { Notify("~r~失败：" + ex.Message); }
+                        };
+                        mainMenu.Add(up);
+                    }
+                }
+
+                mainMenu.Add(new NativeSeparatorItem());
+                NativeItem back11 = new NativeItem("← 返回展示", "回上一页（手柄 B / 鼠标右键也行）");
+                back11.Activated += delegate { view = 9; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
+                mainMenu.Add(back11);
+
+                mainMenu.SelectedIndexChanged += OnMenuSelection;
+                pool.Add(mainMenu);
+                if (wasVisible) { mainMenu.Visible = true; mainMenu.SelectedIndex = 0; }
+                Log("menu built (showcase target view " + showTarget + ")");
                 return;
             }
 
@@ -1817,12 +1858,6 @@ public class CarShare : Script
         mainMenu.Add(dummy);
     }
 
-    private static bool St(Dictionary<int, bool> d, int h, bool def)
-    {
-        bool v;
-        return d.TryGetValue(h, out v) ? v : def;
-    }
-
     // 展示页用的单个部件：回车＝立刻打开（收回用「全部关上」或再点一次）
     private NativeItem MakeDoorItem(int veh, int door, string title)
     {
@@ -2025,6 +2060,7 @@ public class CarShare : Script
         int next;
         switch (view)
         {
+            case 11: next = 9; break;
             case 10: next = 9; break;
             case 9: next = 7; break;
             case 6: next = 7; pendingDestroy = null; break;
