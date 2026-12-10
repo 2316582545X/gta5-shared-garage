@@ -141,6 +141,9 @@ public class CarShare : Script
     private static readonly Dictionary<int, string> realNames = new Dictionary<int, string>();
     private static bool realNameOn = true;
 
+    // 收藏的品牌，品牌一览里置顶（存在 settings.txt 的 fav= 里，分号分隔）
+    private static readonly List<string> favBrands = new List<string>();
+
     private void LoadRealNames()
     {
         try
@@ -182,6 +185,12 @@ public class CarShare : Script
                 else if (t.StartsWith("padmod=")) padModMask = ModMask(t.Substring(7).Trim());
                 else if (t.StartsWith("padkey=")) padKeyMask = KeyMask(t.Substring(7).Trim());
                 else if (t.StartsWith("realname=")) realNameOn = ParseBool(t.Substring(9));
+                else if (t.StartsWith("fav="))
+                {
+                    favBrands.Clear();
+                    foreach (string p in t.Substring(4).Split(new char[] { ';', ',' }))
+                        if (p.Trim().Length > 0) favBrands.Add(p.Trim());
+                }
             }
         }
         catch { }
@@ -260,7 +269,8 @@ public class CarShare : Script
                 + "pad=" + (padOn ? "1" : "0") + "\r\n"
                 + "padmod=" + ModName(padModMask) + "\r\n"
                 + "padkey=" + KeyName(padKeyMask) + "\r\n"
-                + "realname=" + (realNameOn ? "1" : "0") + "\r\n", new UTF8Encoding(false));
+                + "realname=" + (realNameOn ? "1" : "0") + "\r\n"
+                + "fav=" + string.Join(";", favBrands.ToArray()) + "\r\n", new UTF8Encoding(false));
         }
         catch { }
     }
@@ -301,6 +311,7 @@ public class CarShare : Script
     // 车库列表统一配色：全部蓝色（车型已通用，不再按角色分色）
     private static readonly Color RowBlue = Color.FromArgb(255, 90, 165, 255);      // 常态：亮蓝
     private static readonly Color RowBlueHover = Color.FromArgb(255, 20, 85, 175);  // 光标所在行（白底）：深蓝
+    private static readonly Color FavGold = Color.FromArgb(255, 176, 118, 0);      // 收藏品牌（白底）：深金
 
     private static Color OwnerColor(string owner)
     {
@@ -701,7 +712,7 @@ public class CarShare : Script
         return b;
     }
 
-    // 车库里出现过的品牌，按字母序
+    // 车库里出现过的品牌，收藏的置顶，其余按字母序
     private List<string> BrandList()
     {
         List<string> list = new List<string>();
@@ -713,7 +724,29 @@ public class CarShare : Script
             if (seen.Add(b)) list.Add(b);
         }
         list.Sort(StringComparer.OrdinalIgnoreCase);
-        return list;
+
+        List<string> fav = new List<string>();
+        List<string> rest = new List<string>();
+        foreach (string b in list)
+        {
+            if (IsFavBrand(b)) fav.Add(b); else rest.Add(b);
+        }
+        fav.AddRange(rest);
+        return fav;
+    }
+
+    private static bool IsFavBrand(string b)
+    {
+        foreach (string f in favBrands)
+            if (string.Equals(f, b, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
+    private static void ToggleFavBrand(string b)
+    {
+        for (int i = 0; i < favBrands.Count; i++)
+            if (string.Equals(favBrands[i], b, StringComparison.OrdinalIgnoreCase)) { favBrands.RemoveAt(i); return; }
+        favBrands.Add(b);
     }
 
     // ---------------- 叫车 ----------------
@@ -1249,14 +1282,29 @@ public class CarShare : Script
                 List<string> brands = BrandList();
                 if (brands.Count == 0)
                     mainMenu.Add(new NativeItem("车库里还没有车", "坐进一辆车，菜单里会出现「存入当前车」"));
+                bool sepDone = false;
                 foreach (string b in brands)
                 {
                     int bn = 0;
                     foreach (CarRec r0 in cars) if (BrandOf(r0) == b) bn++;
-                    NativeItem bi = new NativeItem(b + "（" + bn + "）", "回车＝只看 " + b + " 的全部车");
+
+                    bool fav = IsFavBrand(b);
+                    if (!fav && !sepDone && favBrands.Count > 0)
+                    {
+                        mainMenu.Add(new NativeSeparatorItem());
+                        sepDone = true;
+                    }
+
+                    NativeItem bi = new NativeItem((fav ? "★ " : "") + b + "（" + bn + "）",
+                        fav ? "已收藏置顶 · 回车＝只看 " + b + " 的全部车" : "回车＝只看 " + b + " 的全部车");
                     string pb = b;
                     bi.Activated += delegate { brandFilter = pb; view = 5; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
-                    try { bi.Colors.TitleNormal = Color.FromArgb(255, 245, 245, 245); bi.Colors.TitleHovered = Color.Black; } catch { }
+                    try
+                    {
+                        bi.Colors.TitleNormal = fav ? FavGold : Color.FromArgb(255, 245, 245, 245);
+                        bi.Colors.TitleHovered = Color.Black;
+                    }
+                    catch { }
                     mainMenu.Add(bi);
                 }
 
@@ -1273,6 +1321,26 @@ public class CarShare : Script
                 NativeItem backB = new NativeItem("← 返回品牌一览", "回到全部品牌");
                 backB.Activated += delegate { view = 4; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
                 mainMenu.Add(backB);
+
+                bool favNow = IsFavBrand(brandFilter);
+                NativeItem favTog = new NativeItem(favNow ? "★ 已收藏置顶（回车取消）" : "☆ 收藏本品牌（置顶）",
+                    favNow ? "取消后这个品牌回到字母序的位置" : "收藏后 " + brandFilter + " 排在品牌一览最上面");
+                string fb = brandFilter;
+                favTog.Activated += delegate
+                {
+                    ToggleFavBrand(fb);
+                    SaveSettings();
+                    pendingRebuild = true;
+                    navLockUntil = Game.GameTime + 200;
+                    Notify(IsFavBrand(fb) ? "~g~已收藏并置顶：" + fb : "~y~已取消收藏：" + fb);
+                };
+                try
+                {
+                    favTog.Colors.TitleNormal = FavGold;
+                    favTog.Colors.TitleHovered = Color.Black;
+                }
+                catch { }
+                mainMenu.Add(favTog);
                 mainMenu.Add(new NativeSeparatorItem());
 
                 int bci = 0;
