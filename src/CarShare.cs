@@ -88,6 +88,7 @@ public class CarShare : Script
     private string brandFilter = "";  // view=5 时正在看的品牌
     private int navLockUntil = 0;  // 刚打开/切换视图时短暂锁住方向输入，避免开菜单就跳到最底下
     private bool menuWasVisible = false;             // 上一帧菜单是否开着（给 B / 右键返回用）
+    private bool menuWanted = false;                 // 我们本意是不是要让菜单开着（区分"游戏偷偷关了"）
     // 展示页的开关状态只记在菜单里，不去读 native（Enhanced 上读引擎/车灯/敞篷状态会崩）
     private int showTarget = 0;      // 展示页的单项页：1=引擎 2=车灯 3=敞篷
     private int modSlot = 0;         // 改装页正在看的槽（VehicleModType 的整数值）
@@ -1174,33 +1175,36 @@ public class CarShare : Script
             int onRoad = 0;
             foreach (CarRec r0 in cars) if (OnRoad(r0)) onRoad++;
 
-            string mTitle, mSub;
+            // 标题只用固定短串：长标题在部分分辨率下会被 LemonUI 放大到溢出，
+            // 具体在哪个页面一律写进下面的小字副标题
+            string mTitle = "共享车库";
+            string mSec, mSub;
             if (view == 5)
             {
                 int bn = 0;
                 foreach (CarRec r0 in cars) if (BrandOf(r0) == brandFilter) bn++;
-                mTitle = "共享车库 · " + (brandFilter.Length > 0 ? brandFilter : "品牌");
+                mSec = "按品牌 · " + (brandFilter.Length > 0 ? brandFilter : "品牌");
                 mSub = bn + " 台";
             }
             else
             {
-                mTitle = view == 1 ? "共享车库 · 摩托"
-                       : view == 2 ? "共享车库 · 飞行器"
-                       : view == 3 ? "共享车库 · 船艇"
-                       : view == 4 ? "共享车库 · 按品牌"
-                       : view == 6 ? "共享车库 · 危险操作"
-                       : view == 7 ? "共享车库 · 当前车辆"
-                       : view == 8 ? "共享车库 · 收藏"
-                       : view == 9 ? "共享车库 · 展示"
-                       : view == 13 ? "共享车库 · 改装 · 档位"
-                       : view == 12 ? "共享车库 · 改装"
-                       : view == 11 ? (showTarget == 1 ? "共享车库 · 展示 · 引擎" : showTarget == 2 ? "共享车库 · 展示 · 车灯" : "共享车库 · 展示 · 敞篷")
-                       : view == 10 ? "共享车库 · 展示 · 部件"
-                       : "共享车库";
+                mSec = view == 1 ? "摩托"
+                     : view == 2 ? "飞行器"
+                     : view == 3 ? "船艇"
+                     : view == 4 ? "按品牌"
+                     : view == 6 ? "危险操作"
+                     : view == 7 ? "当前车辆"
+                     : view == 8 ? "收藏"
+                     : view == 9 ? "展示"
+                     : view == 13 ? "改装 · 档位"
+                     : view == 12 ? "改装"
+                     : view == 11 ? (showTarget == 1 ? "展示 · 引擎" : showTarget == 2 ? "展示 · 车灯" : "展示 · 敞篷")
+                     : view == 10 ? "展示 · 部件"
+                     : "全部车辆";
                 mSub = "共 " + cars.Count + " 台";
                 if (onRoad > 0) mSub += " · 在路上 " + onRoad;
             }
-            mainMenu = new NativeMenu(mTitle, mSub);
+            mainMenu = new NativeMenu(mTitle, mSec + "　·　" + mSub);
             mainMenu.ItemCount = CountVisibility.Always;
             mainMenu.MaxItems = 11;
             mainMenu.HeaderBehavior = HeaderBehavior.ShowIfRequired;
@@ -1609,13 +1613,18 @@ public class CarShare : Script
                     }
                     catch { }
 
-                    NativeItem stock = new NativeItem("原厂 / 不装" + (cur < 0 ? "　✓ 现在是这个" : ""), "光标停这儿就是把这一项拆回原厂");
+                    Vehicle sv13 = curV;
+                    VehicleModType st13 = (VehicleModType)modSlot;
+                    NativeItem stock = new NativeItem("原厂 / 不装" + (cur < 0 ? "　✓ 现在是这个" : ""), "回车＝拆回原厂并存进车库记录");
+                    stock.Activated += delegate { ApplyMod(sv13, st13, -1); holdIdx = 0; };
                     mainMenu.Add(stock);
 
                     for (int i = 0; i < cnt; i++)
                     {
+                        int lv = i;
                         NativeItem it = new NativeItem("第 " + (i + 1) + " 档" + (cur == i ? "　✓ 现在是这个" : ""),
-                            "回车＝定下来并写回车库记录；只是移动光标也会实时换上去");
+                            "回车＝装上并存进车库记录");
+                        it.Activated += delegate { ApplyMod(sv13, st13, lv); holdIdx = lv + 1; };
                         mainMenu.Add(it);
                     }
                 }
@@ -1629,10 +1638,14 @@ public class CarShare : Script
                 pool.Add(mainMenu);
 
                 // 光标一动就套上那档（不写盘），跟改装店一样的实时预览
+                // 只有外观件才做「光标一动就换上」的实时预览；引擎/刹车/变速箱这种
+                // 数据件必须回车才装（用户要求），也避免来回切档搞出奇怪的数值问题
                 Vehicle pv13 = curV;
                 VehicleModType pt13 = (VehicleModType)modSlot;
+                bool previewLive = IsVisualMod(pt13);
                 mainMenu.SelectedIndexChanged += delegate
                 {
+                    if (!previewLive) return;
                     try
                     {
                         int i = mainMenu.SelectedIndex;
@@ -2075,8 +2088,10 @@ public class CarShare : Script
         if (!mainMenu.Visible)
         {
             view = 0;
+            holdIdx = -1;
             BuildMenus();
             mainMenu.Visible = true;
+            menuWanted = true;
             mainMenu.SelectedIndex = 0;
             // 开菜单的这次按键本身就是方向键（十字键上），不锁一下会被 LemonUI 当成"往上翻"，直接跳到最底下
             navLockUntil = Game.GameTime + 250;
@@ -2084,7 +2099,9 @@ public class CarShare : Script
         else
         {
             mainMenu.Visible = false;
+            menuWanted = false;
             view = 0;
+            holdIdx = -1;
         }
     }
 
@@ -2165,11 +2182,18 @@ public class CarShare : Script
     // 手柄 B / 鼠标右键 = 返回上一级；已经在主菜单就关掉菜单
     private void GoBack()
     {
-        if (mainMenu == null || !mainMenu.Visible) return;
+        if (mainMenu == null) { view = 0; return; }
+        if (Game.GameTime < navLockUntil)
+        {
+            // 刚切过页，这一下不重复处理，但绝不能让它把菜单关掉
+            if (view != 0) mainMenu.Visible = true;
+            return;
+        }
         if (view == 0)
         {
             mainMenu.Visible = false;
-            view = 0;
+            menuWanted = false;
+            holdIdx = -1;
             return;
         }
 
@@ -2189,6 +2213,42 @@ public class CarShare : Script
         pendingRebuild = true;
         mainMenu.Visible = true;                        // 别让游戏顺手把菜单关掉
         navLockUntil = Game.GameTime + 200;
+    }
+
+    // 外观件：光标一动就能看到效果，适合实时预览；其余（引擎/刹车/变速箱等）必须回车才装
+    private static bool IsVisualMod(VehicleModType t)
+    {
+        switch (t)
+        {
+            case VehicleModType.Spoilers:
+            case VehicleModType.FrontBumper:
+            case VehicleModType.RearBumper:
+            case VehicleModType.SideSkirt:
+            case VehicleModType.Exhaust:
+            case VehicleModType.Roof:
+            case VehicleModType.Hood:
+            case VehicleModType.Grille:
+            case VehicleModType.Frame:
+            case VehicleModType.Ornaments:
+            case VehicleModType.TrimDesign:
+            case VehicleModType.Dashboard:
+            case VehicleModType.DialDesign:
+            case VehicleModType.Seats:
+            case VehicleModType.SteeringWheels:
+            case VehicleModType.Plaques:
+            case VehicleModType.Trunk:
+            case VehicleModType.Hydraulics:
+            case VehicleModType.ArchCover:
+            case VehicleModType.Aerials:
+            case VehicleModType.Trim:
+            case VehicleModType.Tank:
+            case VehicleModType.Windows:
+            case VehicleModType.PlateHolder:
+            case VehicleModType.VanityPlates:
+                return true;
+            default:
+                return false;
+        }
     }
 
     // 改装槽的中文名
@@ -2311,14 +2371,12 @@ public class CarShare : Script
 
             HandleGamepad();
 
-            // 手柄 B / 鼠标右键 = 返回上一级
+            // 鼠标右键 = 返回上一级（右键不会让 LemonUI 关菜单，所以自己判）
             if (mainMenu != null && mainMenu.Visible)
             {
                 Game.DisableControlThisFrame(GTA.Control.Aim);
                 Game.DisableControlThisFrame(GTA.Control.FrontendPauseAlternate);
-                bool cancel = Game.IsControlJustPressed(GTA.Control.FrontendCancel)
-                           || Function.Call<bool>(Hash.IS_DISABLED_CONTROL_JUST_PRESSED, 0, (int)GTA.Control.Aim);
-                if (cancel && Game.GameTime >= navLockUntil) GoBack();
+                if (Function.Call<bool>(Hash.IS_DISABLED_CONTROL_JUST_PRESSED, 0, (int)GTA.Control.Aim)) GoBack();
             }
             menuWasVisible = mainMenu != null && mainMenu.Visible;
 
@@ -2387,6 +2445,14 @@ public class CarShare : Script
             }
 
             if (pool != null) pool.Process();
+
+            // LemonUI / 游戏自己可能会把菜单关掉（手柄 B、ESC）。子页面里一律当成"返回上一级"，
+            // 只有主菜单（view 0）才允许真的关掉，这样就不会出现"按一下 B 直接退出整个 CarShare"
+            if (mainMenu != null && menuWanted && !mainMenu.Visible)
+            {
+                if (view != 0) { GoBack(); }
+                else { menuWanted = false; view = 0; holdIdx = -1; }
+            }
         }
         catch (Exception ex) { Log("tick: " + ex.Message); }
     }
