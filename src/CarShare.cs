@@ -94,6 +94,8 @@ public class CarShare : Script
     private int modSlot = 0;         // 改装页正在看的槽（VehicleModType 的整数值）
     private int holdIdx = -1;        // 重建菜单后光标要停在的行；-1 = 第 0 行
     private int slotRow = 0;         // 改装槽列表里，当前这一槽在第几行
+    private int lastSeenVehHandle = 0;               // 上一帧坐着的车，用来在"刚上车"时把库里记录套回去
+    private List<DelayedApply> delayed = new List<DelayedApply>();   // 叫车后延迟重套，防止 GTA 冲掉改装
 
     // ---------------- 手柄触发 ----------------
     // 十字键在原版全被占用（上=电话、下=角色轮盘、左右=电台），拿它当开关会连菜单导航一起顶掉；
@@ -1088,6 +1090,10 @@ public class CarShare : Script
             if (r.Cls != 14) Function.Call(Hash.SET_VEHICLE_ON_GROUND_PROPERLY, v, 5.0f);
             ReapplyAll(v, r);
             pendingApply.Add(new PaintJob { V = v, Rec = r });   // 下一帧再套一次，防止 GTA 吞掉改装
+            int nowMs = Game.GameTime;
+            delayed.Add(new DelayedApply { V = v, Rec = r, Due = nowMs + 150, Tag = "+150ms" });
+            delayed.Add(new DelayedApply { V = v, Rec = r, Due = nowMs + 600, Tag = "+600ms" });
+            delayed.Add(new DelayedApply { V = v, Rec = r, Due = nowMs + 1500, Tag = "+1500ms" });
             if (r.Cust1 || r.Cust2) pendingPaint.Add(new PaintJob { V = v, Rec = r });
 
             spawned.Add(v.Handle);
@@ -1107,6 +1113,14 @@ public class CarShare : Script
     {
         public Vehicle V;
         public CarRec Rec;
+    }
+
+    private class DelayedApply
+    {
+        public Vehicle V;
+        public CarRec Rec;
+        public int Due;
+        public string Tag = "";
     }
 
     private static void ApplyColors(Vehicle v, CarRec r)
@@ -2338,38 +2352,43 @@ public class CarShare : Script
         try
         {
             VehicleModCollection m = v.Mods;
+            int cnt = -1;
+            try { if (m.Contains(t)) cnt = m[t].Count; } catch { }
+            int before = -99;
+            try { if (m.Contains(t)) before = m[t].Index; } catch { }
 
             // 顺序很重要：先把性能件顶满（内部会装套件），再写当前这一件。
             // 反过来的话，装套件那一下会把刚写进去的改装件重置掉 —— 这就是"改成第4档，退出再看还是第3档"的原因
             MaxOutPerformance(v);
 
+            int back = -99;
             if (idx < 0)
             {
                 if (m.Contains(t)) m[t].Remove();
             }
             else
             {
-                if (!m.Contains(t)) { Notify("~y~这台车没有这个改装槽"); return; }
+                if (!m.Contains(t)) { Notify("~y~这台车没有这个改装槽"); Log("apply " + ModName(t) + " no slot"); return; }
                 m[t].Index = idx;
-                int back = -1;
                 try { back = m[t].Index; } catch { }
                 if (back != idx)
                 {
                     m[t].Index = idx;
                     try { back = m[t].Index; } catch { }
-                    Log("mod readback " + ModName(t) + " want=" + idx + " got=" + back);
                 }
             }
 
-            Notify("~g~" + ModName(t) + " → " + (idx < 0 ? "原厂" : "第 " + (idx + 1) + " 档"));
-            SaveAfterMod(v);
+            bool saved = SaveAfterMod(v);
+            Log("apply " + ModName(t) + " want=" + idx + " got=" + back + " cnt=" + cnt + " before=" + before + " saved=" + saved);
+
+            Notify("~g~" + ModName(t) + " → " + (idx < 0 ? "原厂" : "第 " + (idx + 1) + " 档") + (saved ? "" : "（这台车还没入库，先按「保存」）"));
         }
         catch (Exception ex) { Notify("~r~改装失败：" + ex.Message); Log("mod: " + ex.Message); }
         pendingRebuild = true;
     }
 
     // 改完顺手写回车库记录（只在库里已有这台车时更新，不新建记录）
-    private void SaveAfterMod(Vehicle v)
+    private bool SaveAfterMod(Vehicle v)
     {
         try
         {
@@ -2379,13 +2398,14 @@ public class CarShare : Script
             {
                 if (cars[i].Model == r.Model && cars[i].Plate == r.Plate && r.Plate.Length > 0) { found = i; break; }
             }
-            if (found < 0) return;
+            if (found < 0) return false;
             r.Owner = cars[found].Owner;
             r.Fav = cars[found].Fav;
             cars[found] = r;
             SaveCars();
+            return true;
         }
-        catch (Exception ex) { Log("save after mod: " + ex.Message); }
+        catch (Exception ex) { Log("save after mod: " + ex.Message); return false; }
     }
 
     private void OnTick(object sender, EventArgs e)
@@ -2393,6 +2413,53 @@ public class CarShare : Script
         try
         {
             if (pendingRebuild) { pendingRebuild = false; sw.Restart(); BuildMenus(); sw.Stop(); if (sw.ElapsedMilliseconds >= 8) Log("slow build " + sw.ElapsedMilliseconds + "ms view=" + view + " cars=" + cars.Count); }
+
+            // 叫车后延迟重套几次：刚刷出来的车模型还在流式加载，太早写改装会被游戏冲回默认
+            if (delayed.Count > 0)
+            {
+                int nowT = Game.GameTime;
+                for (int i = delayed.Count - 1; i >= 0; i--)
+                {
+                    DelayedApply d = delayed[i];
+                    if (d == null || d.V == null || !d.V.Exists()) { delayed.RemoveAt(i); continue; }
+                    if (nowT < d.Due) continue;
+                    ReapplyAll(d.V, d.Rec);
+                    Log("reapply " + d.Tag + " " + d.Rec.Plate + " mods=" + d.Rec.Mods);
+                    delayed.RemoveAt(i);
+                }
+            }
+
+            // 刚坐进一台车：如果这台车在库里有记录（同型号 + 同车牌），把记录套回去，
+            // 这样重开游戏直接开自己的车，改装也是对的
+            try
+            {
+                Ped pNow = Game.Player.Character;
+                Vehicle cvNow = (pNow != null && pNow.Exists() && pNow.IsInVehicle()) ? pNow.CurrentVehicle : null;
+                if (cvNow != null && cvNow.Exists())
+                {
+                    if (cvNow.Handle != lastSeenVehHandle)
+                    {
+                        lastSeenVehHandle = cvNow.Handle;
+                        string plateNow = "";
+                        int modelNow = 0;
+                        try { plateNow = cvNow.Mods.LicensePlate; modelNow = cvNow.Model.Hash; } catch { }
+                        if (plateNow != null && plateNow.Length > 0)
+                        {
+                            for (int i = 0; i < cars.Count; i++)
+                            {
+                                if (cars[i].Model == modelNow && cars[i].Plate == plateNow)
+                                {
+                                    ReapplyAll(cvNow, cars[i]);
+                                    Log("auto reapply on enter " + plateNow + " mods=" + cars[i].Mods);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                else lastSeenVehHandle = 0;
+            }
+            catch { }
 
             // 危险操作页的确认窗口：超时自动取消（不重建菜单，避免把光标顶回第一行）
             if (view == 6 && pendingDestroy != null && Game.GameTime > confirmUntil)
