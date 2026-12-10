@@ -610,10 +610,9 @@ public class CarShare : Script
         {
             if (v == null || !v.Exists()) return;
 
-            // 入库这一刻顺手补齐改装套件：存进去的车以后在改装店就是全解锁的
-            try { v.Mods.InstallModKit(); } catch { }
-
             // 性能件（引擎/刹车/变速箱/装甲）不用用户点，入库时直接顶到最高档再记录
+            // 注意：这里不再调 InstallModKit —— 装套件会把车上现有的改装件重置成默认，
+            // 存一次车就等于把刚改的东西抹掉一次
             MaxOutPerformance(v);
 
             CarRec r = Capture(v);
@@ -1549,7 +1548,8 @@ public class CarShare : Script
                 {
                     Vehicle v12 = curV;
                     VehicleModCollection m12 = v12.Mods;
-                    try { m12.InstallModKit(); } catch { }
+                    // 这里绝对不能调 InstallModKit：SET_VEHICLE_MOD_KIT 会把已经装好的改装件
+                    // 重置成套件默认值，等于每进一次改装列表就把上一件改的东西抹掉
 
                     int added = 0;
                     int row = 0;
@@ -1570,8 +1570,7 @@ public class CarShare : Script
                         added++;
                         VehicleModType tt = t;
                         if ((int)tt == modSlot) slotRow = row;      // 记住这一行，回来时光标停这儿
-                        NativeItem it = new NativeItem(ModName(tt) + "（" + cnt + " 档" + (cur >= 0 ? " · 现 " + (cur + 1) : " · 原厂") + "）",
-                            "回车＝列出这一项所有档位，光标停在哪档车上就变哪档");
+                        NativeItem it = new NativeItem(ModName(tt), "");
                         it.Activated += delegate { modSlot = (int)tt; view = 13; pendingRebuild = true; holdIdx = -1; navLockUntil = Game.GameTime + 200; };
                         mainMenu.Add(it);
                         row++;
@@ -2261,7 +2260,8 @@ public class CarShare : Script
         {
             if (v == null || !v.Exists()) return;
             VehicleModCollection m = v.Mods;
-            try { m.InstallModKit(); } catch { }
+            // 注意：这里不装套件。SET_VEHICLE_MOD_KIT 会把车上已有的改装件重置，
+            // 在"改完一件顺手顶性能件"这种场景里调用会把刚改的那件抹掉
             VehicleModType[] perf = { VehicleModType.Engine, VehicleModType.Brakes, VehicleModType.Transmission, VehicleModType.Armor };
             foreach (VehicleModType t in perf)
             {
@@ -2338,7 +2338,11 @@ public class CarShare : Script
         try
         {
             VehicleModCollection m = v.Mods;
-            try { m.InstallModKit(); } catch { }
+
+            // 顺序很重要：先把性能件顶满（内部会装套件），再写当前这一件。
+            // 反过来的话，装套件那一下会把刚写进去的改装件重置掉 —— 这就是"改成第4档，退出再看还是第3档"的原因
+            MaxOutPerformance(v);
+
             if (idx < 0)
             {
                 if (m.Contains(t)) m[t].Remove();
@@ -2347,9 +2351,17 @@ public class CarShare : Script
             {
                 if (!m.Contains(t)) { Notify("~y~这台车没有这个改装槽"); return; }
                 m[t].Index = idx;
+                int back = -1;
+                try { back = m[t].Index; } catch { }
+                if (back != idx)
+                {
+                    m[t].Index = idx;
+                    try { back = m[t].Index; } catch { }
+                    Log("mod readback " + ModName(t) + " want=" + idx + " got=" + back);
+                }
             }
+
             Notify("~g~" + ModName(t) + " → " + (idx < 0 ? "原厂" : "第 " + (idx + 1) + " 档"));
-            MaxOutPerformance(v);                       // 顺手把性能件保持在最高档
             SaveAfterMod(v);
         }
         catch (Exception ex) { Notify("~r~改装失败：" + ex.Message); Log("mod: " + ex.Message); }
