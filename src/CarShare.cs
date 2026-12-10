@@ -80,7 +80,8 @@ public class CarShare : Script
     private Vehicle previewVeh = null;
     private CarRec previewRec = null;
     private bool previewOn = true;
-    private int view = 0;          // 0=主菜单 1=摩托 2=飞行器 3=船艇
+    private int view = 0;          // 0=主菜单 1=摩托 2=飞行器 3=船艇 4=品牌一览 5=某品牌的车
+    private string brandFilter = "";  // view=5 时正在看的品牌
     private int navLockUntil = 0;  // 刚打开/切换视图时短暂锁住方向输入，避免开菜单就跳到最底下
 
     // ---------------- 手柄触发 ----------------
@@ -673,6 +674,48 @@ public class CarShare : Script
         return string.IsNullOrEmpty(r.DispName) ? ("车型 " + r.Model) : r.DispName;
     }
 
+    // ---------------- 品牌归类 ----------------
+    // 品牌名本身就是车名的第一个词，有的是两个词，单独列出来
+    private static readonly string[] MultiBrands = {
+        "Alfa Romeo", "Aston Martin", "Land Rover", "Range Rover",
+        "De Tomaso", "Mercedes-Benz", "Mercedes-AMG", "Rolls-Royce", "Austin-Healey"
+    };
+
+    private static string BrandOf(CarRec r)
+    {
+        string n = NameOf(r);
+        if (string.IsNullOrEmpty(n)) return "未知";
+        if (n.StartsWith("车型 ")) return "未知";   // 没有真名、也没存中文名的老记录
+        foreach (string mb in MultiBrands)
+            if (n.StartsWith(mb, StringComparison.OrdinalIgnoreCase))
+                return CanonBrand(mb);
+        int sp = n.IndexOf(' ');
+        return CanonBrand(sp > 0 ? n.Substring(0, sp) : n);
+    }
+
+    // 同一厂商的不同写法并到一个页里，免得分成两页
+    private static string CanonBrand(string b)
+    {
+        if (b.Equals("Range Rover", StringComparison.OrdinalIgnoreCase)) return "Land Rover";
+        if (b.Equals("Mercedes-AMG", StringComparison.OrdinalIgnoreCase)) return "Mercedes-Benz";
+        return b;
+    }
+
+    // 车库里出现过的品牌，按字母序
+    private List<string> BrandList()
+    {
+        List<string> list = new List<string>();
+        HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (CarRec r in cars)
+        {
+            string b = BrandOf(r);
+            if (string.IsNullOrEmpty(b)) continue;
+            if (seen.Add(b)) list.Add(b);
+        }
+        list.Sort(StringComparer.OrdinalIgnoreCase);
+        return list;
+    }
+
     // ---------------- 叫车 ----------------
     // 从近到远一圈圈找水面，返回最近的水面坐标
     private static bool FindWater(Vector3 from, out Vector3 pos)
@@ -1114,12 +1157,26 @@ public class CarShare : Script
 
             int onRoad = 0;
             foreach (CarRec r0 in cars) if (OnRoad(r0)) onRoad++;
-            string sub = "共 " + cars.Count + " 台";
-            if (onRoad > 0) sub += " · 在路上 " + onRoad;
-            mainMenu = new NativeMenu(view == 1 ? "共享车库 · 摩托"
-                                       : view == 2 ? "共享车库 · 飞行器"
-                                       : view == 3 ? "共享车库 · 船艇"
-                                       : "共享车库", sub);
+
+            string mTitle, mSub;
+            if (view == 5)
+            {
+                int bn = 0;
+                foreach (CarRec r0 in cars) if (BrandOf(r0) == brandFilter) bn++;
+                mTitle = "共享车库 · " + (brandFilter.Length > 0 ? brandFilter : "品牌");
+                mSub = bn + " 台";
+            }
+            else
+            {
+                mTitle = view == 1 ? "共享车库 · 摩托"
+                       : view == 2 ? "共享车库 · 飞行器"
+                       : view == 3 ? "共享车库 · 船艇"
+                       : view == 4 ? "共享车库 · 按品牌"
+                       : "共享车库";
+                mSub = "共 " + cars.Count + " 台";
+                if (onRoad > 0) mSub += " · 在路上 " + onRoad;
+            }
+            mainMenu = new NativeMenu(mTitle, mSub);
             mainMenu.ItemCount = CountVisibility.Always;
             mainMenu.MaxItems = 11;
             mainMenu.HeaderBehavior = HeaderBehavior.ShowIfRequired;
@@ -1181,6 +1238,60 @@ public class CarShare : Script
                 }
             }
 
+            // 品牌一览：每个品牌一行，回车进入该品牌
+            if (view == 4)
+            {
+                NativeItem back0 = new NativeItem("← 返回车库", "回到分类入口和汽车列表");
+                back0.Activated += delegate { view = 0; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
+                mainMenu.Add(back0);
+                mainMenu.Add(new NativeSeparatorItem());
+
+                List<string> brands = BrandList();
+                if (brands.Count == 0)
+                    mainMenu.Add(new NativeItem("车库里还没有车", "坐进一辆车，菜单里会出现「存入当前车」"));
+                foreach (string b in brands)
+                {
+                    int bn = 0;
+                    foreach (CarRec r0 in cars) if (BrandOf(r0) == b) bn++;
+                    NativeItem bi = new NativeItem(b + "（" + bn + "）", "回车＝只看 " + b + " 的全部车");
+                    string pb = b;
+                    bi.Activated += delegate { brandFilter = pb; view = 5; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
+                    try { bi.Colors.TitleNormal = Color.FromArgb(255, 245, 245, 245); bi.Colors.TitleHovered = Color.Black; } catch { }
+                    mainMenu.Add(bi);
+                }
+
+                mainMenu.SelectedIndexChanged += OnMenuSelection;
+                pool.Add(mainMenu);
+                if (wasVisible) { mainMenu.Visible = true; mainMenu.SelectedIndex = 0; }
+                Log("menu built (brands " + brands.Count + "), cars=" + cars.Count);
+                return;
+            }
+
+            // 某品牌的车
+            if (view == 5)
+            {
+                NativeItem backB = new NativeItem("← 返回品牌一览", "回到全部品牌");
+                backB.Activated += delegate { view = 4; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
+                mainMenu.Add(backB);
+                mainMenu.Add(new NativeSeparatorItem());
+
+                int bci = 0;
+                foreach (CarRec rec in orderedAll)
+                {
+                    if (BrandOf(rec) != brandFilter) continue;
+                    bci++;
+                    mainMenu.Add(MakeCarRow(mainMenu, rec, bci, curModel, curPlate, inCar));
+                }
+                if (bci == 0)
+                    mainMenu.Add(new NativeItem("这个品牌已经没有车了", "回车「← 返回品牌一览」回到上一级"));
+
+                mainMenu.SelectedIndexChanged += OnMenuSelection;
+                pool.Add(mainMenu);
+                if (wasVisible) { mainMenu.Visible = true; mainMenu.SelectedIndex = 0; }
+                Log("menu built (brand " + brandFilter + "), cars=" + bci);
+                return;
+            }
+
             // 分类视图：只列这一类，第一行是返回（不走 LemonUI 子菜单，避免回车/手柄进不去）
             if (view != 0)
             {
@@ -1212,6 +1323,15 @@ public class CarShare : Script
             if (listBike.Count > 0) { mainMenu.Add(MakeCatEntry(1, "摩托 / 两轮", listBike.Count)); anyCat = true; }
             if (listAir.Count > 0) { mainMenu.Add(MakeCatEntry(2, "飞行器", listAir.Count)); anyCat = true; }
             if (listBoat.Count > 0) { mainMenu.Add(MakeCatEntry(3, "船艇", listBoat.Count)); anyCat = true; }
+            List<string> brandNames = BrandList();
+            if (brandNames.Count > 1)
+            {
+                NativeItem brandEntry = new NativeItem("按品牌浏览（" + brandNames.Count + " 个品牌）",
+                    "回车＝按厂商品牌分组看，同品牌的车集中在一页");
+                brandEntry.Activated += delegate { view = 4; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
+                mainMenu.Add(brandEntry);
+                anyCat = true;
+            }
             if (anyCat) mainMenu.Add(new NativeSeparatorItem());
 
             // 坐在车上就永远有一行"存 / 更新"，并显示菜单实时识别到的数值，方便核对该存什么
