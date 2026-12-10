@@ -78,10 +78,12 @@ public class CarShare : Script
     private NativeMenu mainMenu;
     private bool pendingRebuild = false;
     private CarRec pendingDestroy = null;
+    private int confirmUntil = 0;    // 危险操作页：确认删除的有效期（3 秒窗口）
+    private int dangerUnlockAt = 0;  // 危险操作页：刚进去时的冷却，防连按
     private Vehicle previewVeh = null;
     private CarRec previewRec = null;
     private bool previewOn = true;
-    private int view = 0;          // 0=主菜单 1=摩托 2=飞行器 3=船艇 4=品牌一览 5=某品牌的车
+    private int view = 0;          // 0=主菜单 1=摩托 2=飞行器 3=船艇 4=品牌一览 5=某品牌的车 6=危险操作
     private string brandFilter = "";  // view=5 时正在看的品牌
     private int navLockUntil = 0;  // 刚打开/切换视图时短暂锁住方向输入，避免开菜单就跳到最底下
 
@@ -1204,31 +1206,8 @@ public class CarShare : Script
                 if (curPlate.Length > 0 && r0.Model == curModel && r0.Plate == curPlate) { curRec = r0; break; }
             bool curInLib = curRec != null;
 
-            // 销毁确认：先让用户再按一次，避免误删
-            if (pendingDestroy != null)
-            {
-                CarRec pd = pendingDestroy;
-                NativeItem confirm = new NativeItem("⚠ 确认销毁：" + NameOf(pd) + "  " + pd.Plate,
-                    "回车＝彻底删除：车库记录 + 世界上这台车 + 地图图标，不可恢复");
-                confirm.Activated += delegate
-                {
-                    pendingDestroy = null;
-                    DestroyCar(pd);
-                    pendingRebuild = true;
-                };
-                mainMenu.Add(confirm);
-
-                NativeItem cancel = new NativeItem("取消销毁", "什么都不做，回到列表");
-                cancel.Activated += delegate
-                {
-                    pendingDestroy = null;
-                    pendingRebuild = true;
-                    Notify("~g~已取消");
-                };
-                mainMenu.Add(cancel);
-
-                mainMenu.Add(new NativeSeparatorItem());
-            }
+            // 销毁确认状态只在「危险操作」页里有效，离开就作废
+            if (pendingDestroy != null && view != 6) pendingDestroy = null;
 
             List<CarRec> orderedAll = Ordered();
             List<CarRec> listCar = new List<CarRec>();
@@ -1244,6 +1223,89 @@ public class CarShare : Script
                     case 3: listBoat.Add(r0); break;
                     default: listCar.Add(r0); break;
                 }
+            }
+
+            // 危险操作页：只有返回 + 删除，删除要连按两次（3 秒窗口）
+            if (view == 6)
+            {
+                NativeItem backD = new NativeItem("← 返回车库", "什么都不做，直接回去");
+                backD.Activated += delegate
+                {
+                    view = 0;
+                    pendingDestroy = null;
+                    pendingRebuild = true;
+                    navLockUntil = Game.GameTime + 200;
+                };
+                mainMenu.Add(backD);
+                mainMenu.Add(new NativeSeparatorItem());
+
+                if (pendingDestroy != null)
+                {
+                    CarRec pd = pendingDestroy;
+                    NativeItem confirm = new NativeItem("⚠ 确认删除：" + NameOf(pd) + "　" + pd.Plate,
+                        "3 秒内再按一次才真删：车库记录 + 世界上这台车 + 地图图标，不可恢复；超时自动取消");
+                    confirm.Activated += delegate
+                    {
+                        if (Game.GameTime > confirmUntil)
+                        {
+                            pendingDestroy = null;
+                            pendingRebuild = true;
+                            Notify("~y~超时，已取消（没有删除）");
+                            return;
+                        }
+                        pendingDestroy = null;
+                        DestroyCar(pd);
+                        view = 0;
+                        pendingRebuild = true;
+                        navLockUntil = Game.GameTime + 200;
+                    };
+                    try
+                    {
+                        confirm.Colors.TitleNormal = Color.FromArgb(255, 190, 40, 40);
+                        confirm.Colors.TitleHovered = Color.FromArgb(255, 130, 20, 20);
+                    }
+                    catch { }
+                    mainMenu.Add(confirm);
+
+                    NativeItem cancel = new NativeItem("取消（不删）", "回到这一页，什么都不做");
+                    cancel.Activated += delegate
+                    {
+                        pendingDestroy = null;
+                        pendingRebuild = true;
+                        Notify("~g~已取消，没有删除");
+                    };
+                    mainMenu.Add(cancel);
+                }
+                else
+                {
+                    bool ready = curRec != null && Game.GameTime >= dangerUnlockAt;
+                    string wait = Game.GameTime < dangerUnlockAt ? "（稍等…）" : "";
+                    NativeItem del = new NativeItem("删除当前车（记录 + 车辆）" + wait,
+                        curRec != null
+                            ? "必须先连按两次：这一次只是准备，下一次才是真删；3 秒内不按会自动取消"
+                            : "先坐进一台已入库的车再来");
+                    del.Enabled = ready;
+                    CarRec dc2 = curRec;
+                    del.Activated += delegate
+                    {
+                        if (dc2 == null) return;
+                        pendingDestroy = dc2;
+                        confirmUntil = Game.GameTime + 3000;
+                        pendingRebuild = true;
+                        navLockUntil = Game.GameTime + 200;
+                        Notify("~y~再按一次才真删，3 秒内有效");
+                    };
+                    mainMenu.Add(del);
+
+                    mainMenu.Add(new NativeItem("这里只放删除，别的操作都在主菜单",
+                        "防止删除和常用项挨太近导致误触"));
+                }
+
+                mainMenu.SelectedIndexChanged += OnMenuSelection;
+                pool.Add(mainMenu);
+                if (wasVisible) { mainMenu.Visible = true; mainMenu.SelectedIndex = 0; }
+                Log("menu built (danger view)");
+                return;
             }
 
             // 品牌一览：每个品牌一行，回车进入该品牌
@@ -1392,18 +1454,7 @@ public class CarShare : Script
             repair.Activated += delegate { RepairCurrent(); pendingRebuild = true; };
             mainMenu.Add(repair);
 
-            // 唯一的删除入口：删当前坐着的这台（记录 + 车 + 图标），再确认一次
-            NativeItem delCur = new NativeItem("删除当前车（记录 + 车辆）",
-                curRec != null ? "回车＝把这台车从车库移除并销毁，会再确认一次" : "先坐进一台已入库的车");
-            delCur.Enabled = curRec != null;
-            CarRec dc = curRec;
-            delCur.Activated += delegate
-            {
-                pendingDestroy = dc;
-                pendingRebuild = true;
-                Notify("~y~再按一次「确认销毁」才会删除");
-            };
-            mainMenu.Add(delCur);
+            // 删除当前车不放在这里，已经挪到单独的「危险操作」页（view=6），避免和常用项挨着误触
 
             // 收藏置顶：按车收藏，收藏的车排到主列表最上面
             bool favNow = curRec != null && curRec.Fav == 1;
@@ -1459,6 +1510,25 @@ public class CarShare : Script
                 Notify("~g~已重新读取，" + cars.Count + " 台");
             };
             mainMenu.Add(reload);
+
+            // 危险操作单独一页，主菜单里只留一个入口，放在最底部
+            NativeItem dangerEntry = new NativeItem("⚠ 危险操作：删除车辆…",
+                "单独一页，进去还要连按两次才真删；主列表里没有删除项，不会误触");
+            dangerEntry.Activated += delegate
+            {
+                view = 6;
+                pendingDestroy = null;
+                dangerUnlockAt = Game.GameTime + 900;   // 进页先冷却，防连按
+                pendingRebuild = true;
+                navLockUntil = Game.GameTime + 200;
+            };
+            try
+            {
+                dangerEntry.Colors.TitleNormal = Color.FromArgb(255, 190, 40, 40);
+                dangerEntry.Colors.TitleHovered = Color.FromArgb(255, 130, 20, 20);
+            }
+            catch { }
+            mainMenu.Add(dangerEntry);
 
             mainMenu.SelectedIndexChanged += OnMenuSelection;
 
@@ -1694,6 +1764,14 @@ public class CarShare : Script
         try
         {
             if (pendingRebuild) { pendingRebuild = false; BuildMenus(); }
+
+            // 危险操作页的确认窗口：超时自动取消（不重建菜单，避免把光标顶回第一行）
+            if (view == 6 && pendingDestroy != null && Game.GameTime > confirmUntil)
+            {
+                pendingDestroy = null;
+                pendingRebuild = true;
+                Notify("~y~已超时，未删除任何东西");
+            }
 
             HandleGamepad();
 
