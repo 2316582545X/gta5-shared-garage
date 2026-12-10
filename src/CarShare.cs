@@ -1316,6 +1316,10 @@ public class CarShare : Script
                     repair.Activated += delegate { RepairCurrent(); pendingRebuild = true; };
                     mainMenu.Add(repair);
 
+                    NativeItem maxp = new NativeItem("一键性能满改", "");
+                    maxp.Activated += delegate { MaxPerfManual(); };
+                    mainMenu.Add(maxp);
+
                     mainMenu.Add(new NativeSeparatorItem());
 
                     NativeItem show = new NativeItem("车辆展示", "");
@@ -2288,6 +2292,51 @@ public class CarShare : Script
             }
         }
         catch (Exception ex) { Log("maxout: " + ex.Message); }
+    }
+
+    // 手动一键性能满改：引擎 / 刹车 / 变速箱 / 装甲 全顶最高档，并把外观件原样保回来
+    private void MaxPerfManual()
+    {
+        try
+        {
+            Ped p = Game.Player.Character;
+            if (p == null || !p.IsInVehicle()) { Notify("~y~先坐进要满改的车里"); return; }
+            Vehicle v = p.CurrentVehicle;
+            VehicleModCollection m = v.Mods;
+
+            // 先记住当前外观件：装套件那一下会把这些重置，最后要写回去
+            CarRec keep = Capture(v, true);
+            try { m.InstallModKit(); } catch { }
+
+            StringBuilder sb = new StringBuilder();
+            VehicleModType[] perf = { VehicleModType.Engine, VehicleModType.Brakes, VehicleModType.Transmission, VehicleModType.Armor };
+            foreach (VehicleModType t in perf)
+            {
+                try
+                {
+                    if (!m.Contains(t)) { sb.Append(ModName(t) + "无 "); continue; }
+                    int last = m[t].Count - 1;
+                    if (last < 0) { sb.Append(ModName(t) + "无 "); continue; }
+                    if (m[t].Index != last) m[t].Index = last;
+                    sb.Append(ModName(t) + " " + (m[t].Index + 1) + "/" + (last + 1) + "  ");
+                }
+                catch { sb.Append(ModName(t) + "失败 "); }
+            }
+
+            // 外观件写回去
+            foreach (VehicleModType t in ModOrder)
+            {
+                int ix = keep.ModIdx[(int)t];
+                if (ix < 0) continue;
+                try { if (m.Contains(t)) m[t].Index = ix; } catch { }
+            }
+
+            bool saved = SaveAfterMod(v);
+            Notify("~g~满改：" + sb.ToString().Trim() + (saved ? "" : "（未入库）"));
+            Log("manual maxperf " + sb.ToString() + " saved=" + saved);
+            pendingRebuild = true;
+        }
+        catch (Exception ex) { Notify("~r~满改失败：" + ex.Message); Log("maxperf error: " + ex); }
     }
 
     // 改装槽的中文名
