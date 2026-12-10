@@ -1309,7 +1309,7 @@ public class CarShare : Script
                     show.Activated += delegate { view = 9; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
                     mainMenu.Add(show);
 
-                    NativeItem tune = new NativeItem("改装：悬挂 / 保险杠 / 尾翼",
+                    NativeItem tune = new NativeItem("改装：外观件（悬挂·杠·尾翼·中网·车顶·排气·引擎盖）",
                         "外观件直接装，绕过改装店剧情锁；引擎·刹车·变速箱·装甲 已自动满级，不用点");
                     tune.Activated += delegate { view = 12; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
                     mainMenu.Add(tune);
@@ -2280,9 +2280,10 @@ public class CarShare : Script
     // 改装槽的中文名
     private static readonly VehicleModType[] ModOrder = new VehicleModType[]
     {
-        // 改装菜单只留外观三项：悬挂、前保险杠、后保险杠、尾翼
+        // 改装菜单只留外观件：悬挂、前/后保险杠、尾翼、中网、车顶、排气、引擎盖
         // 引擎 / 刹车 / 变速箱 / 装甲 属于性能件，入库和叫车时自动满级，不再列出来让用户点
-        VehicleModType.Suspension, VehicleModType.FrontBumper, VehicleModType.RearBumper, VehicleModType.Spoilers
+        VehicleModType.Suspension, VehicleModType.FrontBumper, VehicleModType.RearBumper, VehicleModType.Spoilers,
+        VehicleModType.Grille, VehicleModType.Roof, VehicleModType.Exhaust, VehicleModType.Hood
     };
 
     private static string ModName(VehicleModType t)
