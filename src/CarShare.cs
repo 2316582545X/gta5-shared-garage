@@ -13,7 +13,7 @@ using LemonUI.Menus;
 
 // ============================================================
 //  共享车库 CarShare —— 三人共用，随时存车、随时叫车、随时还车
-//  键盘 F6 / 手柄 LB + Y：菜单（存车 / 叫车 / 归还 / 删除）
+//  键盘 F6 / 手柄 LB + A：菜单（存车 / 叫车 / 归还 / 删除）
 //  档名可在 scripts\CarShare\settings.txt 里改（pad / padmod / padkey）
 // ============================================================
 public class CarShare : Script
@@ -85,11 +85,11 @@ public class CarShare : Script
 
     // ---------------- 手柄触发 ----------------
     // 十字键在原版全被占用（上=电话、下=角色轮盘、左右=电台），拿它当开关会连菜单导航一起顶掉；
-    // 所以用「LB + Y」当开关，按住 LB 期间压掉原版电话/角色轮盘，松开即恢复。
-    // 默认触发键：LB + Y（Y 不是菜单导航键，不会和菜单上下翻冲突）
+    // Y 会触发原版"下车"，所以改用「LB + A」当开关，按住 LB 期间压掉原版电话/角色轮盘，松开即恢复。
+    // 默认触发键：LB + A
     private bool padOn = true;
     private int padModMask = 0x0100;   // LB
-    private int padKeyMask = 0x8000;   // Y
+    private int padKeyMask = 0x1000;   // A
     private int prevPadBtn = 0;
     private bool padApiDead = false;
     private bool padLogged = false;
@@ -230,7 +230,7 @@ public class CarShare : Script
         if (m == 0x2000) return "B";
         if (m == 0x4000) return "X";
         if (m == 0x8000) return "Y";
-        return "Y";
+        return "A";
     }
 
     // UP / DOWN / LEFT / RIGHT / A / B / X / Y
@@ -246,7 +246,7 @@ public class CarShare : Script
             case "B": return 0x2000;
             case "X": return 0x4000;
             case "Y": return 0x8000;
-            default: return 0x0001;
+            default: return 0x1000;
         }
     }
 
