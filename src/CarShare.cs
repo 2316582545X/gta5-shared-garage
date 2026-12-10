@@ -102,6 +102,8 @@ public class CarShare : Script
     // 同一时间只允许一台 CarShare 的车在路上（汽车 / 飞机 / 船 / 摩托都算），
     // 防止叫出一堆车把数据和地图图标搞乱；再叫就先把上一台收回
     private int deployedHandle = 0;
+    // 对应那台车的对象引用：不在车上时，展示 / 改装 / 回收 都要靠它操作
+    private Vehicle deployedVeh = null;
 
     // ---------------- 手柄触发 ----------------
     // 十字键在原版全被占用（上=电话、下=角色轮盘、左右=电台），拿它当开关会连菜单导航一起顶掉；
@@ -619,9 +621,9 @@ public class CarShare : Script
     // ---------------- 存车 ----------------
     private void StoreCurrent()
     {
-        Ped p = Game.Player.Character;
-        if (p == null || !p.IsInVehicle()) { Notify("~y~不在车上，无法存车"); return; }
-        StoreVehicle(p.CurrentVehicle);
+        Vehicle v = ActionTarget();
+        if (v == null) { Notify("~y~现在没有可保存的车"); return; }
+        StoreVehicle(v);
     }
 
     // 存 / 更新一台车（同型号同车牌则覆盖旧记录）
@@ -705,7 +707,7 @@ public class CarShare : Script
                 catch (Exception ex) { Log("switch delete: " + ex.Message); }
                 spawned.Remove(oldH);
                 if (oldPlate.Length > 0) active.Remove(KeyOf(oldModel, oldPlate));
-                if (deployedHandle == oldH) deployedHandle = 0;
+                if (deployedHandle == oldH) { deployedHandle = 0; deployedVeh = null; }
                 Log("switch: 已收掉当前车 handle=" + oldH);
             }
 
@@ -910,9 +912,8 @@ public class CarShare : Script
     {
         try
         {
-            Ped p = Game.Player.Character;
-            if (p == null || !p.IsInVehicle()) { Notify("~y~先坐进要修的车里"); return; }
-            Vehicle v = p.CurrentVehicle;
+            Vehicle v = ActionTarget();
+            if (v == null) { Notify("~y~没有可修的车"); return; }
 
             Function.Call(Hash.SET_VEHICLE_FIXED, v);
             Function.Call(Hash.SET_VEHICLE_BODY_HEALTH, v, 1000.0f);
@@ -958,7 +959,7 @@ public class CarShare : Script
                 catch { }
                 active.Remove(KeyOf(r.Model, r.Plate));
                 spawned.Remove(h);
-                if (deployedHandle == h) deployedHandle = 0;
+                if (deployedHandle == h) { deployedHandle = 0; deployedVeh = null; }
             }
 
             // 2) 清记录
@@ -1079,7 +1080,7 @@ public class CarShare : Script
             RemoveBlip(old);
             active.Remove(key);
             spawned.Remove(old);
-            if (deployedHandle == old) deployedHandle = 0;
+            if (deployedHandle == old) { deployedHandle = 0; deployedVeh = null; }
             Notify("~y~" + NameOf(r) + " " + r.Plate + " 之前在别处，已收回");
             Log("reclaim " + NameOf(r) + " " + r.Plate);
         }
@@ -1097,8 +1098,27 @@ public class CarShare : Script
                  && Function.Call<bool>(Hash.IS_ENTITY_A_VEHICLE, deployedHandle);
         }
         catch { ok = false; }
-        if (!ok) deployedHandle = 0;
+        if (!ok) { deployedHandle = 0; deployedVeh = null; }
         return deployedHandle;
+    }
+
+    // 在路上那台车的对象（拿不到就 null）
+    private Vehicle DeployedVehicle()
+    {
+        int h = DeployedHandle();
+        if (h == 0) { deployedVeh = null; return null; }
+        if (deployedVeh != null && deployedVeh.Exists() && deployedVeh.Handle == h) return deployedVeh;
+        deployedVeh = null;   // 句柄还在但对象丢了（重载脚本之类），以后只按句柄处理
+        return null;
+    }
+
+    // 菜单动作的作用对象：人在车上＝当前这台；不在车上＝在路上的那台 CarShare 车
+    private Vehicle ActionTarget()
+    {
+        Ped p = Game.Player.Character;
+        if (p != null && p.IsInVehicle() && p.CurrentVehicle != null && p.CurrentVehicle.Exists())
+            return p.CurrentVehicle;
+        return DeployedVehicle();
     }
 
     // 收回上一台；自己在车上就不动它（返回 false，让调用方放弃这次叫车）
@@ -1134,6 +1154,7 @@ public class CarShare : Script
         spawned.Remove(h);
         if (plate.Length > 0) active.Remove(KeyOf(model, plate));
         deployedHandle = 0;
+        deployedVeh = null;
         Log("reclaim deployed handle=" + h + " model=" + model + " plate=" + plate);
         Notify("~y~上一台已收回");
         return true;
@@ -1197,6 +1218,7 @@ public class CarShare : Script
             spawned.Add(v.Handle);
             active[KeyOf(r.Model, r.Plate)] = v.Handle;
             deployedHandle = v.Handle;   // 记下这台是"当前在路上"的唯一一台
+            deployedVeh = v;
             AddBlip(v, r);
             Notify("~g~已叫出：" + NameOf(r) + "  " + r.Plate);
             Log("call " + NameOf(r) + " " + r.Plate + " mods=" + r.Mods + " [" + ModDump(r) + "] pc=" + r.PrimColor + " cust1=" + r.Cust1);
@@ -1236,8 +1258,9 @@ public class CarShare : Script
         try
         {
             Ped p = Game.Player.Character;
-            if (p == null || !p.IsInVehicle()) { Notify("~y~先坐进要归还的车里"); return; }
-            Vehicle v = p.CurrentVehicle;
+            // 在车上＝收当前这台；不在车上＝直接收回"在路上"的那台（人不用上车）
+            Vehicle v = (p != null && p.IsInVehicle()) ? p.CurrentVehicle : DeployedVehicle();
+            if (v == null) { Notify("~y~现在没有在路上的车"); return; }
 
             bool known = spawned.Contains(v.Handle);
             if (!known)
@@ -1249,8 +1272,11 @@ public class CarShare : Script
             // 回收前先把车上的改装写回车库记录，保证下次叫出来还是这个样子
             try { SaveAfterMod(v); } catch { }
 
-            Vector3 outPos = v.Position + v.RightVector * -2.2f;
-            p.Position = outPos;
+            // 人还在车里就先挪到车边，不然会被一起删掉
+            if (p != null && p.IsInVehicle() && p.CurrentVehicle.Handle == v.Handle)
+            {
+                try { p.Position = v.Position + v.RightVector * -2.2f; } catch { }
+            }
             RemoveBlip(v.Handle);
             spawned.Remove(v.Handle);
             string plate = "";
@@ -1259,7 +1285,7 @@ public class CarShare : Script
             Function.Call(Hash.SET_ENTITY_AS_MISSION_ENTITY, v, true, true);
             int gone = v.Handle;
             v.Delete();
-            if (deployedHandle == gone) deployedHandle = 0;
+            if (deployedHandle == gone) { deployedHandle = 0; deployedVeh = null; }
             Notify("~g~已归还，车已离场（车库记录还在）");
             pendingRebuild = true;
             Log("return ok");
@@ -1284,6 +1310,18 @@ public class CarShare : Script
             bool wasVisible = mainMenu != null && mainMenu.Visible;
             if (mainMenu != null) pool.Remove(mainMenu);
 
+            Ped ped = Game.Player.Character;
+            bool inCar = ped != null && ped.IsInVehicle();
+
+            Vehicle curV = inCar ? ped.CurrentVehicle : null;
+            // 不在车上也能用：当前车辆页 / 车辆展示 / 外观改装 / 回收 全部挂到"在路上"的那台 CarShare 车上
+            bool remoteCar = false;
+            if (curV == null)
+            {
+                Vehicle dv0 = DeployedVehicle();
+                if (dv0 != null) { curV = dv0; remoteCar = true; }
+            }
+
             int onRoad = 0;
             foreach (CarRec r0 in cars) if (OnRoad(r0)) onRoad++;
 
@@ -1305,7 +1343,7 @@ public class CarShare : Script
                      : view == 3 ? "船艇"
                      : view == 4 ? "按品牌"
                      : view == 6 ? "危险操作"
-                     : view == 7 ? "当前车辆"
+                     : view == 7 ? (remoteCar ? "在路上的车" : "当前车辆")
                      : view == 8 ? "收藏"
                      : view == 9 ? "展示"
                      : view == 13 ? "改装 · 档位"
@@ -1325,10 +1363,6 @@ public class CarShare : Script
             // 落到第一台车上就会直接把车叫出来（收藏车在最上面时尤其明显）
             AddDummyRow();
 
-            Ped ped = Game.Player.Character;
-            bool inCar = ped != null && ped.IsInVehicle();
-
-            Vehicle curV = inCar ? ped.CurrentVehicle : null;
             int curModel = -1; string curPlate = "";
             if (curV != null && curV.Exists())
             {
@@ -1362,9 +1396,9 @@ public class CarShare : Script
             // 当前车辆页：收藏 / 保存 / 回收 / 修复 / 外观改装 → 满改 / 展示 / 删除 / 返回
             if (view == 7)
             {
-                if (!inCar || curV == null)
+                if (curV == null)
                 {
-                    mainMenu.Add(new NativeItem("现在没坐车", "先坐进一台车，这里才有内容"));
+                    mainMenu.Add(new NativeItem("现在没有可操作的车", "坐进一台车，或者先叫一台出来"));
                 }
                 else
                 {
@@ -1475,9 +1509,9 @@ public class CarShare : Script
             // 展示页（三级入口）：部件 / 引擎 / 车灯 / 敞篷
             if (view == 9)
             {
-                if (!inCar || curV == null)
+                if (curV == null)
                 {
-                    mainMenu.Add(new NativeItem("现在没坐车", "展示功能作用在你坐着的这台车上"));
+                    mainMenu.Add(new NativeItem("现在没有可操作的车", "展示作用在你在车上那台，或在路上的那台"));
                 }
                 else
                 {
@@ -1515,9 +1549,9 @@ public class CarShare : Script
             // 部件页：逐个开关车门 / 引擎盖 / 后备箱
             if (view == 10)
             {
-                if (!inCar || curV == null)
+                if (curV == null)
                 {
-                    mainMenu.Add(new NativeItem("现在没坐车", "先坐进一台车"));
+                    mainMenu.Add(new NativeItem("现在没有可操作的车", "坐进一台车，或者先叫一台出来"));
                 }
                 else
                 {
@@ -1560,9 +1594,9 @@ public class CarShare : Script
             // 展示·单项页：引擎 / 车灯 / 敞篷，都只给「开」「关」两个动作，不读状态
             if (view == 11)
             {
-                if (!inCar || curV == null)
+                if (curV == null)
                 {
-                    mainMenu.Add(new NativeItem("现在没坐车", "先坐进一台车"));
+                    mainMenu.Add(new NativeItem("现在没有可操作的车", "坐进一台车，或者先叫一台出来"));
                 }
                 else
                 {
@@ -1639,9 +1673,9 @@ public class CarShare : Script
             // 改装页：列出这台车所有可用改装槽（绕过改装店的剧情解锁锁）
             if (view == 12)
             {
-                if (!inCar || curV == null)
+                if (curV == null)
                 {
-                    mainMenu.Add(new NativeItem("现在没坐车", "先坐进一台车"));
+                    mainMenu.Add(new NativeItem("现在没有可操作的车", "坐进一台车，或者先叫一台出来"));
                 }
                 else
                 {
@@ -1694,9 +1728,9 @@ public class CarShare : Script
             // 某一个改装槽的所有档位（光标停在哪档，车当场就变成哪档）
             if (view == 13)
             {
-                if (!inCar || curV == null)
+                if (curV == null)
                 {
-                    mainMenu.Add(new NativeItem("现在没坐车", "先坐进一台车"));
+                    mainMenu.Add(new NativeItem("现在没有可操作的车", "坐进一台车，或者先叫一台出来"));
                 }
                 else
                 {
@@ -1917,11 +1951,11 @@ public class CarShare : Script
                 return;
             }
 
-            // ① 当前车辆（坐进车里才有）：保存 / 回收 / 修复 / 收藏 / 车门 / 删除 都收进二级页
-            if (inCar && curV != null)
+            // ① 当前车辆（坐进车里，或者有车在路上）：保存 / 回收 / 修复 / 收藏 / 外观改装 / 展示 / 删除 都收进二级页
+            if (curV != null)
             {
                 string curName = curRec != null ? NameOf(curRec) : "未入库";
-                NativeItem curEntry = new NativeItem("当前车辆：" + curName + "　" + curPlate, D0);
+                NativeItem curEntry = new NativeItem((inCar ? "当前车辆：" : "在路上的车：") + curName + "　" + curPlate, D0);
                 curEntry.Activated += delegate
                 {
                     view = 7;
@@ -2347,8 +2381,8 @@ public class CarShare : Script
         try
         {
             Ped p = Game.Player.Character;
-            if (p == null || !p.IsInVehicle()) { Notify("~y~先坐进要满改的车里"); return; }
-            Vehicle v = p.CurrentVehicle;
+            Vehicle v = (p != null && p.IsInVehicle()) ? p.CurrentVehicle : DeployedVehicle();
+            if (v == null) { Notify("~y~现在没有可满改的车"); return; }
             VehicleModCollection m = v.Mods;
 
             // 先记住当前外观件：装套件那一下会把这些重置，最后要写回去
