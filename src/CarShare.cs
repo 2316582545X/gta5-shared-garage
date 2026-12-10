@@ -87,8 +87,6 @@ public class CarShare : Script
     private string brandFilter = "";  // view=5 时正在看的品牌
     private int navLockUntil = 0;  // 刚打开/切换视图时短暂锁住方向输入，避免开菜单就跳到最底下
     private bool menuWasVisible = false;             // 上一帧菜单是否开着（给 B / 右键返回用）
-    private bool stockSwept = false;                 // 存量车是否已经扫过一遍
-    private int sweepAt = 0;                         // 脚本起来后延迟多久开始扫（等世界加载完）
 
     // ---------------- 手柄触发 ----------------
     // 十字键在原版全被占用（上=电话、下=角色轮盘、左右=电台），拿它当开关会连菜单导航一起顶掉；
@@ -139,7 +137,6 @@ public class CarShare : Script
         KeyDown += OnKeyDown;
         Tick += OnTick;
         Interval = 0;
-        sweepAt = Game.GameTime + 8000;   // 进游戏 8 秒后扫一次存量车（等世界刷完）
         Log("CarShare 已加载，车辆数=" + cars.Count);
     }
 
@@ -2018,40 +2015,6 @@ public class CarShare : Script
         navLockUntil = Game.GameTime + 200;
     }
 
-    // 存量车一次性解锁：扫一遍身边的车（含当前坐的），把改装套件补齐。
-    // 车库里没刷出来的车不用管——从车库叫出来时 ReapplyAll 本来就会先装套件。
-    private void SweepUnlock()
-    {
-        int n = 0;
-        try
-        {
-            Ped p = Game.Player.Character;
-            if (p == null || !p.Exists())
-            {
-                stockSwept = false;          // 世界还没准备好，下次 tick 再来
-                sweepAt = Game.GameTime + 2000;
-                return;
-            }
-            Vector3 pos = p.Position;
-            Vehicle[] all = World.GetAllVehicles();
-            if (all == null) { Log("sweep: 没有车辆列表"); return; }
-            foreach (Vehicle v in all)
-            {
-                if (v == null || !v.Exists()) continue;
-                try
-                {
-                    if (v.Position.DistanceToSquared(pos) > 200f * 200f) continue;
-                    v.Mods.InstallModKit();
-                    n++;
-                }
-                catch { }
-            }
-        }
-        catch (Exception ex) { Log("sweep error: " + ex.Message); return; }
-        Log("sweep unlock: " + n + " 台");
-        if (n > 0) Notify("~g~存量车改装件已解锁：" + n + " 台");
-    }
-
     private void OnTick(object sender, EventArgs e)
     {
         try
@@ -2079,12 +2042,7 @@ public class CarShare : Script
             }
             menuWasVisible = mainMenu != null && mainMenu.Visible;
 
-            // 存量车一次性解锁：脚本起来后扫一遍身边的车，把改装套件补齐（只做一次）
-            if (!stockSwept && Game.GameTime > sweepAt)
-            {
-                stockSwept = true;
-                SweepUnlock();
-            }
+            
 
             // 自定义车漆下一帧再补一次，防止被套件/修复刷掉
             if (pendingPaint.Count > 0)
