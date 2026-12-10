@@ -94,7 +94,6 @@ public class CarShare : Script
     private int modSlot = 0;         // 改装页正在看的槽（VehicleModType 的整数值）
     private int holdIdx = -1;        // 重建菜单后光标要停在的行；-1 = 第 0 行
     private int slotRow = 0;         // 改装槽列表里，当前这一槽在第几行
-    private int lastSeenVehHandle = 0;               // 上一帧坐着的车，用来在"刚上车"时把库里记录套回去
 
     // ---------------- 手柄触发 ----------------
     // 十字键在原版全被占用（上=电话、下=角色轮盘、左右=电台），拿它当开关会连菜单导航一起顶掉；
@@ -1138,6 +1137,9 @@ public class CarShare : Script
                 foreach (CarRec r in cars) if (r.Model == v.Model.Hash) { known = true; break; }
             }
             if (!known) { Notify("~y~这辆车不在共享车库里，不归还（防止误删私人车）"); return; }
+
+            // 回收前先把车上的改装写回车库记录，保证下次叫出来还是这个样子
+            try { SaveAfterMod(v); } catch { }
 
             Vector3 outPos = v.Position + v.RightVector * -2.2f;
             p.Position = outPos;
@@ -2443,40 +2445,8 @@ public class CarShare : Script
         {
             if (pendingRebuild) { pendingRebuild = false; sw.Restart(); BuildMenus(); sw.Stop(); if (sw.ElapsedMilliseconds >= 8) Log("slow build " + sw.ElapsedMilliseconds + "ms view=" + view + " cars=" + cars.Count); }
 
-            // 刚写完的改装不再做定时轮询校验：写入即回读一次并写日志，
-            // 真正的持久化靠"上车套用记录"这一条事件驱动的路径
-
-            // 刚坐进一台车：如果这台车在库里有记录（同型号 + 同车牌），把记录套回去，
-            // 这样重开游戏直接开自己的车，改装也是对的
-            try
-            {
-                Ped pNow = Game.Player.Character;
-                Vehicle cvNow = (pNow != null && pNow.Exists() && pNow.IsInVehicle()) ? pNow.CurrentVehicle : null;
-                if (cvNow != null && cvNow.Exists())
-                {
-                    if (cvNow.Handle != lastSeenVehHandle)
-                    {
-                        lastSeenVehHandle = cvNow.Handle;
-                        string plateNow = "";
-                        int modelNow = 0;
-                        try { plateNow = cvNow.Mods.LicensePlate; modelNow = cvNow.Model.Hash; } catch { }
-                        if (plateNow != null && plateNow.Length > 0)
-                        {
-                            for (int i = 0; i < cars.Count; i++)
-                            {
-                                if (cars[i].Model == modelNow && cars[i].Plate == plateNow)
-                                {
-                                    ReapplyAll(cvNow, cars[i]);
-                                    Log("auto reapply on enter " + plateNow + " mods=" + cars[i].Mods);
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }
-                else lastSeenVehHandle = 0;
-            }
-            catch { }
+            // 改装持久化只在三个明确动作上做：菜单里手动装件、按「保存」、按「回收」。
+            // 不在这里做任何上车/定时套用，避免无谓的每帧开销
 
             // 危险操作页的确认窗口：超时自动取消（不重建菜单，避免把光标顶回第一行）
             if (view == 6 && pendingDestroy != null && Game.GameTime > confirmUntil)
