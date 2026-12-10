@@ -613,6 +613,9 @@ public class CarShare : Script
             // 入库这一刻顺手补齐改装套件：存进去的车以后在改装店就是全解锁的
             try { v.Mods.InstallModKit(); } catch { }
 
+            // 性能件（引擎/刹车/变速箱/装甲）不用用户点，入库时直接顶到最高档再记录
+            MaxOutPerformance(v);
+
             CarRec r = Capture(v);
 
             int found = -1;
@@ -631,7 +634,7 @@ public class CarShare : Script
             SaveCars();
             pendingRebuild = true;
 
-            Notify((updated ? "~g~已更新：" : "~g~已入库：") + NameOf(r) + "  " + r.Plate + "  改装 " + r.Mods + " 项");
+            Notify((updated ? "~g~已更新：" : "~g~已入库：") + NameOf(r) + "  " + r.Plate + "  外观件 " + r.Mods + " 项　性能件已满级");
             Log("store " + NameOf(r) + " " + r.Plate + " mods=" + r.Mods + " toggles=" + r.Toggles + " by " + r.Owner + " updated=" + updated);
         }
         catch (Exception ex)
@@ -1177,7 +1180,7 @@ public class CarShare : Script
 
             // 标题只用固定短串：长标题在部分分辨率下会被 LemonUI 放大到溢出，
             // 具体在哪个页面一律写进下面的小字副标题
-            string mTitle = "共享车库";
+            string mTitle = "CarShare";
             string mSec, mSub;
             if (view == 5)
             {
@@ -1306,8 +1309,8 @@ public class CarShare : Script
                     show.Activated += delegate { view = 9; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
                     mainMenu.Add(show);
 
-                    NativeItem tune = new NativeItem("改装：引擎 / 刹车 / 尾翼…（绕过改装店锁）",
-                        "改装店按剧情进度锁着的高档件，这里直接装，装完自动存回本车记录");
+                    NativeItem tune = new NativeItem("改装：悬挂 / 保险杠 / 尾翼",
+                        "外观件直接装，绕过改装店剧情锁；引擎·刹车·变速箱·装甲 已自动满级，不用点");
                     tune.Activated += delegate { view = 12; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
                     mainMenu.Add(tune);
 
@@ -2251,19 +2254,35 @@ public class CarShare : Script
         }
     }
 
+    // 性能件一键满级：引擎 / 刹车 / 变速箱 / 装甲（防御）直接顶到最高档，不用用户一档一档点
+    private void MaxOutPerformance(Vehicle v)
+    {
+        try
+        {
+            if (v == null || !v.Exists()) return;
+            VehicleModCollection m = v.Mods;
+            try { m.InstallModKit(); } catch { }
+            VehicleModType[] perf = { VehicleModType.Engine, VehicleModType.Brakes, VehicleModType.Transmission, VehicleModType.Armor };
+            foreach (VehicleModType t in perf)
+            {
+                try
+                {
+                    if (!m.Contains(t)) continue;
+                    int last = m[t].Count - 1;
+                    if (last >= 0 && m[t].Index != last) m[t].Index = last;
+                }
+                catch { }
+            }
+        }
+        catch (Exception ex) { Log("maxout: " + ex.Message); }
+    }
+
     // 改装槽的中文名
     private static readonly VehicleModType[] ModOrder = new VehicleModType[]
     {
-        VehicleModType.Engine, VehicleModType.Brakes, VehicleModType.Transmission, VehicleModType.Suspension,
-        VehicleModType.Armor, VehicleModType.Spoilers, VehicleModType.FrontBumper, VehicleModType.RearBumper,
-        VehicleModType.SideSkirt, VehicleModType.Exhaust, VehicleModType.Roof, VehicleModType.Hood,
-        // 左右翼子板 / 音响 / 车门喇叭 / 排挡杆 按用户要求不列出
-        VehicleModType.Grille, VehicleModType.Frame,
-        VehicleModType.Ornaments, VehicleModType.TrimDesign, VehicleModType.Dashboard, VehicleModType.DialDesign,
-        VehicleModType.Seats, VehicleModType.SteeringWheels, VehicleModType.Plaques,
-        VehicleModType.Trunk, VehicleModType.Hydraulics, VehicleModType.EngineBlock, VehicleModType.AirFilter,
-        VehicleModType.Struts, VehicleModType.ArchCover, VehicleModType.Aerials, VehicleModType.Trim,
-        VehicleModType.Tank, VehicleModType.Windows, VehicleModType.PlateHolder, VehicleModType.VanityPlates
+        // 改装菜单只留外观三项：悬挂、前保险杠、后保险杠、尾翼
+        // 引擎 / 刹车 / 变速箱 / 装甲 属于性能件，入库和叫车时自动满级，不再列出来让用户点
+        VehicleModType.Suspension, VehicleModType.FrontBumper, VehicleModType.RearBumper, VehicleModType.Spoilers
     };
 
     private static string ModName(VehicleModType t)
@@ -2329,6 +2348,7 @@ public class CarShare : Script
                 m[t].Index = idx;
             }
             Notify("~g~" + ModName(t) + " → " + (idx < 0 ? "原厂" : "第 " + (idx + 1) + " 档"));
+            MaxOutPerformance(v);                       // 顺手把性能件保持在最高档
             SaveAfterMod(v);
         }
         catch (Exception ex) { Notify("~r~改装失败：" + ex.Message); Log("mod: " + ex.Message); }
@@ -2490,6 +2510,9 @@ public class CarShare : Script
                 bool on = (r.Toggles & (1 << (int)tt)) != 0;
                 try { m[tt].IsInstalled = on; } catch { }
             }
+
+            // 3.5) 性能件一律顶满（叫车时也保证是满改，老记录里存的是低级件也没关系）
+            MaxOutPerformance(v);
 
             // 4) 车窗 / 涂装 / 胎烟 / 氖光 / 附加件
             m.WindowTint = (VehicleWindowTint)r.Tint;
