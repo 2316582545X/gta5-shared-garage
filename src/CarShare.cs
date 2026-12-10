@@ -84,6 +84,7 @@ public class CarShare : Script
     private int view = 0;          // 0=主菜单 1=摩托 2=飞行器 3=船艇 4=品牌一览 5=某品牌的车
     private string brandFilter = "";  // view=5 时正在看的品牌
     private int navLockUntil = 0;  // 刚打开/切换视图时短暂锁住方向输入，避免开菜单就跳到最底下
+    private bool skipDummy = false; // 锁定结束后把光标从占位行挪到第一台车
 
     // ---------------- 手柄触发 ----------------
     // 十字键在原版全被占用（上=电话、下=角色轮盘、左右=电台），拿它当开关会连菜单导航一起顶掉；
@@ -1185,6 +1186,10 @@ public class CarShare : Script
             mainMenu.MaxItems = 11;
             mainMenu.HeaderBehavior = HeaderBehavior.ShowIfRequired;
 
+            // 第 0 行永远是个不干活的占位行：开菜单那一下的 A 会被 LemonUI 当成"确认"，
+            // 落到第一台车上就会直接把车叫出来（收藏车在最上面时尤其明显）
+            AddDummyRow();
+
             Ped ped = Game.Player.Character;
             bool inCar = ped != null && ped.IsInVehicle();
 
@@ -1246,7 +1251,7 @@ public class CarShare : Script
             if (view == 4)
             {
                 NativeItem back0 = new NativeItem("← 返回车库", "回到分类入口和汽车列表");
-                back0.Activated += delegate { view = 0; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
+                back0.Activated += delegate { view = 0; pendingRebuild = true; navLockUntil = Game.GameTime + 200; skipDummy = true; };
                 mainMenu.Add(back0);
                 mainMenu.Add(new NativeSeparatorItem());
 
@@ -1260,7 +1265,7 @@ public class CarShare : Script
 
                     NativeItem bi = new NativeItem(b + "（" + bn + "）", "回车＝只看 " + b + " 的全部车");
                     string pb = b;
-                    bi.Activated += delegate { brandFilter = pb; view = 5; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
+                    bi.Activated += delegate { brandFilter = pb; view = 5; pendingRebuild = true; navLockUntil = Game.GameTime + 200; skipDummy = true; };
                     try
                     {
                         bi.Colors.TitleNormal = Color.FromArgb(255, 245, 245, 245);
@@ -1281,7 +1286,7 @@ public class CarShare : Script
             if (view == 5)
             {
                 NativeItem backB = new NativeItem("← 返回品牌一览", "回到全部品牌");
-                backB.Activated += delegate { view = 4; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
+                backB.Activated += delegate { view = 4; pendingRebuild = true; navLockUntil = Game.GameTime + 200; skipDummy = true; };
                 mainMenu.Add(backB);
                 mainMenu.Add(new NativeSeparatorItem());
 
@@ -1308,7 +1313,7 @@ public class CarShare : Script
                 List<CarRec> src = view == 1 ? listBike : view == 2 ? listAir : listBoat;
 
                 NativeItem back = new NativeItem("← 返回车库", "回到分类入口和汽车列表");
-                back.Activated += delegate { view = 0; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
+                back.Activated += delegate { view = 0; pendingRebuild = true; navLockUntil = Game.GameTime + 200; skipDummy = true; };
                 mainMenu.Add(back);
                 mainMenu.Add(new NativeSeparatorItem());
 
@@ -1353,7 +1358,7 @@ public class CarShare : Script
             {
                 NativeItem brandEntry = new NativeItem("按品牌浏览（" + brandNames.Count + " 个品牌）",
                     "回车＝按厂商品牌分组看，同品牌的车集中在一页");
-                brandEntry.Activated += delegate { view = 4; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
+                brandEntry.Activated += delegate { view = 4; pendingRebuild = true; navLockUntil = Game.GameTime + 200; skipDummy = true; };
                 mainMenu.Add(brandEntry);
                 anyCat = true;
             }
@@ -1510,6 +1515,20 @@ public class CarShare : Script
         return it;
     }
 
+    // 第 0 行的占位行：什么都不做，只用来吃掉"开菜单那一下的确认键"
+    private void AddDummyRow()
+    {
+        NativeItem dummy = new NativeItem("↑↓ 选择 · 回车 使用",
+            "占位行：防止开菜单时的按键直接触发第一台车");
+        try
+        {
+            dummy.Colors.TitleNormal = Color.FromArgb(255, 120, 120, 120);
+            dummy.Colors.TitleHovered = Color.FromArgb(255, 90, 90, 90);
+        }
+        catch { }
+        mainMenu.Add(dummy);
+    }
+
     // 分类入口：回车直接切视图（不用 LemonUI 子菜单，键盘和手柄都能进）
     private NativeItem MakeCatEntry(int target, string title, int count)
     {
@@ -1518,7 +1537,7 @@ public class CarShare : Script
         {
             view = target;
             pendingRebuild = true;
-            navLockUntil = Game.GameTime + 200;
+            navLockUntil = Game.GameTime + 200; skipDummy = true;
         };
         try { it.Colors.TitleNormal = Color.FromArgb(255, 245, 245, 245); it.Colors.TitleHovered = Color.Black; } catch { }
         return it;
@@ -1592,7 +1611,7 @@ public class CarShare : Script
             mainMenu.Visible = true;
             mainMenu.SelectedIndex = 0;
             // 开菜单的这次按键本身就是方向键（十字键上），不锁一下会被 LemonUI 当成"往上翻"，直接跳到最底下
-            navLockUntil = Game.GameTime + 250;
+            navLockUntil = Game.GameTime + 250; skipDummy = true;
         }
         else
         {
@@ -1732,6 +1751,12 @@ public class CarShare : Script
                 Game.DisableControlThisFrame(GTA.Control.PhoneLeft);
                 Game.DisableControlThisFrame(GTA.Control.PhoneRight);
                 if (mainMenu.SelectedIndex != 0) mainMenu.SelectedIndex = 0;
+            }
+            else if (skipDummy && mainMenu != null && mainMenu.Visible)
+            {
+                // 锁定结束：占位行已经吃掉了开菜单那一下的确认键，把光标挪到第一项真内容
+                skipDummy = false;
+                if (mainMenu.SelectedIndex == 0 && mainMenu.Items.Count > 1) mainMenu.SelectedIndex = 1;
             }
 
             if (pool != null) pool.Process();
