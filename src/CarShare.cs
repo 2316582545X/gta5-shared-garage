@@ -89,6 +89,7 @@ public class CarShare : Script
     private bool menuWasVisible = false;             // 上一帧菜单是否开着（给 B / 右键返回用）
     // 展示页的开关状态只记在菜单里，不去读 native（Enhanced 上读引擎/车灯/敞篷状态会崩）
     private int showTarget = 0;      // 展示页的单项页：1=引擎 2=车灯 3=敞篷
+    private int modSlot = 0;         // 改装页正在看的槽（VehicleModType 的整数值）
 
     // ---------------- 手柄触发 ----------------
     // 十字键在原版全被占用（上=电话、下=角色轮盘、左右=电台），拿它当开关会连菜单导航一起顶掉；
@@ -1188,6 +1189,8 @@ public class CarShare : Script
                        : view == 7 ? "共享车库 · 当前车辆"
                        : view == 8 ? "共享车库 · 收藏"
                        : view == 9 ? "共享车库 · 展示"
+                       : view == 13 ? "共享车库 · 改装 · 档位"
+                       : view == 12 ? "共享车库 · 改装"
                        : view == 11 ? (showTarget == 1 ? "共享车库 · 展示 · 引擎" : showTarget == 2 ? "共享车库 · 展示 · 车灯" : "共享车库 · 展示 · 敞篷")
                        : view == 10 ? "共享车库 · 展示 · 部件"
                        : "共享车库";
@@ -1311,6 +1314,11 @@ public class CarShare : Script
                     NativeItem show = new NativeItem("展示：部件 / 引擎 / 车灯 / 敞篷", "回车＝进展示页，站着摆车");
                     show.Activated += delegate { view = 9; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
                     mainMenu.Add(show);
+
+                    NativeItem tune = new NativeItem("改装：引擎 / 刹车 / 尾翼…（绕过改装店锁）",
+                        "改装店按剧情进度锁着的高档件，这里直接装，装完自动存回本车记录");
+                    tune.Activated += delegate { view = 12; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
+                    mainMenu.Add(tune);
 
                     NativeItem del = new NativeItem("⚠ 危险操作：删除本车…",
                         curRec != null ? "进下一页还要连按两次才真删，3 秒内有效" : "先坐进一台已入库的车");
@@ -1533,6 +1541,124 @@ public class CarShare : Script
                 pool.Add(mainMenu);
                 if (wasVisible) { mainMenu.Visible = true; mainMenu.SelectedIndex = 0; }
                 Log("menu built (showcase target view " + showTarget + ")");
+                return;
+            }
+
+            // 改装页：列出这台车所有可用改装槽（绕过改装店的剧情解锁锁）
+            if (view == 12)
+            {
+                if (!inCar || curV == null)
+                {
+                    mainMenu.Add(new NativeItem("现在没坐车", "先坐进一台车"));
+                }
+                else
+                {
+                    Vehicle v12 = curV;
+                    VehicleModCollection m12 = v12.Mods;
+                    try { m12.InstallModKit(); } catch { }
+
+                    int added = 0;
+                    foreach (VehicleModType t in ModOrder)
+                    {
+                        int cnt = 0, cur = -1;
+                        try
+                        {
+                            if (m12.Contains(t))
+                            {
+                                VehicleMod md = m12[t];
+                                cnt = md.Count;
+                                cur = md.Index;
+                            }
+                        }
+                        catch { }
+                        if (cnt <= 0) continue;
+                        added++;
+                        VehicleModType tt = t;
+                        NativeItem it = new NativeItem(ModName(tt) + "（" + cnt + " 档" + (cur >= 0 ? " · 现 " + (cur + 1) : " · 原厂") + "）",
+                            "回车＝列出这一项所有档位，直接装，不看改装店的锁");
+                        it.Activated += delegate { modSlot = (int)tt; view = 13; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
+                        mainMenu.Add(it);
+                    }
+
+                    // 涡轮是个开关件，单独一行
+                    bool turboOn = false;
+                    try { turboOn = m12[VehicleToggleModType.Turbo].IsInstalled; } catch { }
+                    NativeItem turbo = new NativeItem("涡轮：" + (turboOn ? "已装（回车拆掉）" : "未装（回车装上）"), "开关类改装件");
+                    turbo.Activated += delegate
+                    {
+                        try
+                        {
+                            m12[VehicleToggleModType.Turbo].IsInstalled = !turboOn;
+                            Notify(turboOn ? "~y~涡轮已拆掉" : "~g~涡轮已装上");
+                            SaveAfterMod(v12);
+                        }
+                        catch (Exception ex) { Notify("~r~失败：" + ex.Message); }
+                        pendingRebuild = true;
+                    };
+                    mainMenu.Add(turbo);
+
+                    if (added == 0)
+                        mainMenu.Add(new NativeItem("这台车没有可用改装槽", "套件装不上或这台车本身就是纯外观件车型"));
+                }
+
+                mainMenu.Add(new NativeSeparatorItem());
+                NativeItem back12 = new NativeItem("← 返回当前车辆", "回上一页（手柄 B / 鼠标右键也行）");
+                back12.Activated += delegate { view = 7; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
+                mainMenu.Add(back12);
+
+                mainMenu.SelectedIndexChanged += OnMenuSelection;
+                pool.Add(mainMenu);
+                if (wasVisible) { mainMenu.Visible = true; mainMenu.SelectedIndex = 0; }
+                Log("menu built (tune view)");
+                return;
+            }
+
+            // 某一个改装槽的所有档位
+            if (view == 13)
+            {
+                if (!inCar || curV == null)
+                {
+                    mainMenu.Add(new NativeItem("现在没坐车", "先坐进一台车"));
+                }
+                else
+                {
+                    Vehicle v13 = curV;
+                    VehicleModType t13 = (VehicleModType)modSlot;
+                    int cnt = 0, cur = -1;
+                    try
+                    {
+                        if (v13.Mods.Contains(t13))
+                        {
+                            VehicleMod md = v13.Mods[t13];
+                            cnt = md.Count;
+                            cur = md.Index;
+                        }
+                    }
+                    catch { }
+
+                    NativeItem stock = new NativeItem("原厂 / 不装" + (cur < 0 ? "　✓ 现在是这个" : ""), "把这一项拆回原厂状态");
+                    stock.Activated += delegate { ApplyMod(v13, t13, -1); };
+                    mainMenu.Add(stock);
+
+                    for (int i = 0; i < cnt; i++)
+                    {
+                        int idx = i;
+                        NativeItem it = new NativeItem("第 " + (i + 1) + " 档" + (cur == i ? "　✓ 现在是这个" : ""),
+                            "回车＝装上，离开这页就能看到效果");
+                        it.Activated += delegate { ApplyMod(v13, t13, idx); };
+                        mainMenu.Add(it);
+                    }
+                }
+
+                mainMenu.Add(new NativeSeparatorItem());
+                NativeItem back13 = new NativeItem("← 返回改装列表", "回上一页（手柄 B / 鼠标右键也行）");
+                back13.Activated += delegate { view = 12; pendingRebuild = true; navLockUntil = Game.GameTime + 200; };
+                mainMenu.Add(back13);
+
+                mainMenu.SelectedIndexChanged += OnMenuSelection;
+                pool.Add(mainMenu);
+                if (wasVisible) { mainMenu.Visible = true; mainMenu.SelectedIndex = 0; }
+                Log("menu built (tune slot view " + modSlot + ")");
                 return;
             }
 
@@ -2060,6 +2186,8 @@ public class CarShare : Script
         int next;
         switch (view)
         {
+            case 13: next = 12; break;
+            case 12: next = 7; break;
             case 11: next = 9; break;
             case 10: next = 9; break;
             case 9: next = 7; break;
@@ -2070,6 +2198,110 @@ public class CarShare : Script
         view = next;
         pendingRebuild = true;
         navLockUntil = Game.GameTime + 200;
+    }
+
+    // 改装槽的中文名
+    private static readonly VehicleModType[] ModOrder = new VehicleModType[]
+    {
+        VehicleModType.Engine, VehicleModType.Brakes, VehicleModType.Transmission, VehicleModType.Suspension,
+        VehicleModType.Armor, VehicleModType.Spoilers, VehicleModType.FrontBumper, VehicleModType.RearBumper,
+        VehicleModType.SideSkirt, VehicleModType.Exhaust, VehicleModType.Roof, VehicleModType.Hood,
+        VehicleModType.Grille, VehicleModType.Frame, VehicleModType.Fender, VehicleModType.RightFender,
+        VehicleModType.Ornaments, VehicleModType.TrimDesign, VehicleModType.Dashboard, VehicleModType.DialDesign,
+        VehicleModType.DoorSpeakers, VehicleModType.Seats, VehicleModType.SteeringWheels,
+        VehicleModType.ColumnShifterLevers, VehicleModType.Plaques, VehicleModType.Speakers,
+        VehicleModType.Trunk, VehicleModType.Hydraulics, VehicleModType.EngineBlock, VehicleModType.AirFilter,
+        VehicleModType.Struts, VehicleModType.ArchCover, VehicleModType.Aerials, VehicleModType.Trim,
+        VehicleModType.Tank, VehicleModType.Windows, VehicleModType.PlateHolder, VehicleModType.VanityPlates
+    };
+
+    private static string ModName(VehicleModType t)
+    {
+        switch (t)
+        {
+            case VehicleModType.Engine: return "引擎";
+            case VehicleModType.Brakes: return "刹车";
+            case VehicleModType.Transmission: return "变速箱";
+            case VehicleModType.Suspension: return "悬挂";
+            case VehicleModType.Armor: return "装甲";
+            case VehicleModType.Spoilers: return "尾翼";
+            case VehicleModType.FrontBumper: return "前保险杠";
+            case VehicleModType.RearBumper: return "后保险杠";
+            case VehicleModType.SideSkirt: return "侧裙";
+            case VehicleModType.Exhaust: return "排气";
+            case VehicleModType.Roof: return "车顶";
+            case VehicleModType.Hood: return "引擎盖";
+            case VehicleModType.Grille: return "中网";
+            case VehicleModType.Frame: return "车架";
+            case VehicleModType.Fender: return "左翼子板";
+            case VehicleModType.RightFender: return "右翼子板";
+            case VehicleModType.Ornaments: return "车头装饰";
+            case VehicleModType.TrimDesign: return "内饰配色";
+            case VehicleModType.Dashboard: return "仪表台";
+            case VehicleModType.DialDesign: return "仪表盘";
+            case VehicleModType.DoorSpeakers: return "车门喇叭";
+            case VehicleModType.Seats: return "座椅";
+            case VehicleModType.SteeringWheels: return "方向盘";
+            case VehicleModType.ColumnShifterLevers: return "排挡杆";
+            case VehicleModType.Plaques: return "铭牌";
+            case VehicleModType.Speakers: return "音响";
+            case VehicleModType.Trunk: return "后备箱内饰";
+            case VehicleModType.Hydraulics: return "液压";
+            case VehicleModType.EngineBlock: return "引擎内件";
+            case VehicleModType.AirFilter: return "空滤";
+            case VehicleModType.Struts: return "支撑杆";
+            case VehicleModType.ArchCover: return "轮拱";
+            case VehicleModType.Aerials: return "天线";
+            case VehicleModType.Trim: return "饰条";
+            case VehicleModType.Tank: return "油箱";
+            case VehicleModType.Windows: return "车窗";
+            case VehicleModType.PlateHolder: return "牌照架";
+            case VehicleModType.VanityPlates: return "个性车牌";
+            default: return t.ToString();
+        }
+    }
+
+    // 直接写改装槽（不走改装店，所以不受剧情解锁限制）
+    private void ApplyMod(Vehicle v, VehicleModType t, int idx)
+    {
+        try
+        {
+            VehicleModCollection m = v.Mods;
+            try { m.InstallModKit(); } catch { }
+            if (idx < 0)
+            {
+                if (m.Contains(t)) m[t].Remove();
+            }
+            else
+            {
+                if (!m.Contains(t)) { Notify("~y~这台车没有这个改装槽"); return; }
+                m[t].Index = idx;
+            }
+            Notify("~g~" + ModName(t) + " → " + (idx < 0 ? "原厂" : "第 " + (idx + 1) + " 档"));
+            SaveAfterMod(v);
+        }
+        catch (Exception ex) { Notify("~r~改装失败：" + ex.Message); Log("mod: " + ex.Message); }
+        pendingRebuild = true;
+    }
+
+    // 改完顺手写回车库记录（只在库里已有这台车时更新，不新建记录）
+    private void SaveAfterMod(Vehicle v)
+    {
+        try
+        {
+            CarRec r = Capture(v, true);
+            int found = -1;
+            for (int i = 0; i < cars.Count; i++)
+            {
+                if (cars[i].Model == r.Model && cars[i].Plate == r.Plate && r.Plate.Length > 0) { found = i; break; }
+            }
+            if (found < 0) return;
+            r.Owner = cars[found].Owner;
+            r.Fav = cars[found].Fav;
+            cars[found] = r;
+            SaveCars();
+        }
+        catch (Exception ex) { Log("save after mod: " + ex.Message); }
     }
 
     private void OnTick(object sender, EventArgs e)
