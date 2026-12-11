@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Windows.Forms;
 using GTA;
 using GTA.Math;
@@ -88,6 +89,7 @@ public class CarShare : Script
     private bool spawnWanted = false;
     private bool spawnConfirm = false;        // 刷车器：正在确认页（先看车，再决定买不买）
     private CatCar spawnPick = null;
+    private string clipPeek = "";             // 打开刷车器时探到的剪贴板内容（给「从剪贴板刷车」那行做副标题）
     private bool pendingRebuild = false;
     private CarRec pendingDestroy = null;
     private int dangerUnlockAt = 0;  // 已废弃：进危险操作页不再有冷却，留着只为兼容旧代码
@@ -1321,13 +1323,11 @@ public class CarShare : Script
         List<CatCar> hits = new List<CatCar>();
         total = 0;
         string q = spawnQuery.Trim().ToLowerInvariant();
+        if (q.Length == 0) return hits;        // 还没输入就什么都不列，只留搜索框和下面几行
         foreach (CatCar c in catalog)
         {
-            if (q.Length > 0)
-            {
-                string hay = (c.Label + " " + c.Model + " " + c.Cat + " " + c.CatCn).ToLowerInvariant();
-                if (hay.IndexOf(q) < 0) continue;
-            }
+            string hay = (c.Label + " " + c.Model + " " + c.Cat + " " + c.CatCn).ToLowerInvariant();
+            if (hay.IndexOf(q) < 0) continue;
             total++;
             if (hits.Count < 60) hits.Add(c);      // 一次最多列 60 行，再多就继续打字缩范围
         }
@@ -1390,25 +1390,66 @@ public class CarShare : Script
         if (changed) BuildSpawnMenu();   // 输入变了就地重建这一页（最多 60 行，几毫秒）
     }
 
-    // ---------------- 从剪贴板刷车 ----------------
-    // 网页图鉴点「复制模型名」→ 回游戏点这一行，直接把车刷到面前（不入库，也不占「当前车辆」）
-    private void SpawnFromClipboard()
+    // 剪贴板必须从 STA 线程读：SHVDN 的脚本线程不是 STA，直接 Clipboard.GetText() 会抛
+    // ThreadStateException / 读回空串，这就是"网页复制了但游戏里说空"的原因
+    private static string ReadClipboardText()
     {
-        string txt = "";
-        try { txt = System.Windows.Forms.Clipboard.GetText(); }
-        catch (Exception ex) { Log("clip read: " + ex.Message); }
+        string got = "";
+        for (int attempt = 0; attempt < 4 && string.IsNullOrEmpty(got); attempt++)
+        {
+            try
+            {
+                Thread th = new Thread(delegate ()
+                {
+                    try
+                    {
+                        if (Clipboard.ContainsText()) { got = Clipboard.GetText(); return; }
+                        IDataObject d = Clipboard.GetDataObject();
+                        if (d == null) return;
+                        if (d.GetDataPresent(DataFormats.UnicodeText)) got = (string)d.GetData(DataFormats.UnicodeText);
+                        else if (d.GetDataPresent(DataFormats.Text)) got = (string)d.GetData(DataFormats.Text);
+                    }
+                    catch { }
+                });
+                th.IsBackground = true;
+                th.SetApartmentState(ApartmentState.STA);
+                th.Start();
+                th.Join(700);          // 剪贴板被别的程序占着时别把游戏卡死
+            }
+            catch { }
+            if (string.IsNullOrEmpty(got)) Thread.Sleep(80);
+        }
+        return got ?? "";
+    }
 
-        txt = (txt ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
-        if (txt.Length == 0) { Notify("~y~剪贴板是空的：先在网页里点「复制模型名」"); return; }
-
-        // 兼容 carshare:toros / carshare://toros / 复制时带上的多余空格
+    // 剪贴板里那一串能变成什么车：剥 carshare: 前缀、截掉多余字符，返回小写 model
+    private static string CleanClipModel(string raw)
+    {
+        string txt = (raw ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
+        if (txt.Length == 0) return "";
         string low = txt.ToLowerInvariant();
         if (low.StartsWith("carshare://")) txt = txt.Substring(11);
         else if (low.StartsWith("carshare:")) txt = txt.Substring(9);
         txt = txt.Trim();
-        int cut = txt.IndexOfAny(new char[] { ' ', '\t', ',', ';' });
+        int cut = txt.IndexOfAny(new char[] { ' ', '\t', ',', ';', '"', '\'' });
         if (cut > 0) txt = txt.Substring(0, cut);
-        txt = txt.ToLowerInvariant();
+        return txt.ToLowerInvariant();
+    }
+
+    // ---------------- 从剪贴板刷车 ----------------
+    // 网页图鉴点「复制模型名」→ 回游戏点这一行，直接把车刷到面前（不入库，也不占「当前车辆」）
+    private void SpawnFromClipboard()
+    {
+        string raw = ReadClipboardText();
+        if ((raw ?? "").Trim().Length == 0)
+        {
+            Notify("~y~剪贴板里没有文字：图鉴里点「复制刷车串」再来（复制图片不算）");
+            Log("clip empty");
+            return;
+        }
+
+        string txt = CleanClipModel(raw);
+        clipPeek = txt;
         if (txt.Length == 0) { Notify("~y~剪贴板里没读到模型名"); return; }
 
         int hash;
@@ -2760,6 +2801,7 @@ public class CarShare : Script
             spawnConfirm = false;
             spawnPick = null;
             HidePreview();
+            clipPeek = CleanClipModel(ReadClipboardText());   // 顺手探一眼剪贴板，副标题直接显示能刷什么
             BuildSpawnMenu();
             spawnMenu.Visible = true;
             spawnWanted = true;
@@ -2792,27 +2834,43 @@ public class CarShare : Script
 
             int total;
             List<CatCar> hits = SpawnHits(out total);
-            NativeItem cnt = new NativeItem("命中 " + total + " 台" + (total > hits.Count ? "（先列 " + hits.Count + "）" : "")
-                + "　刷车 " + Cash(feeSpawn), D0);
-            cnt.Enabled = false;
-            spawnMenu.Add(cnt);
-            spawnMenu.Add(new NativeSeparatorItem());
 
-            foreach (CatCar c0 in hits)
+            if (spawnQuery.Length == 0)
             {
-                CatCar cc = c0;
-                NativeItem it = new NativeItem(cc.Label, cc.CatCn + " · " + Cash(cc.Price) + " · 模型 " + cc.Model);
-                it.Activated += delegate { AskSpawn(cc); };
-                spawnMenu.Add(it);
+                // 没输入时只给提示，不铺一屏车名
+                NativeItem tip = new NativeItem("直接敲字母开始搜索", "车名 / 型号 / 分类都认，比如 toros、urus、suv、sedan；退格删一个字母");
+                tip.Enabled = false;
+                spawnMenu.Add(tip);
             }
-            if (total == 0)
-                spawnMenu.Add(new NativeItem("没有匹配的车型", "退格删掉几个字母再试"));
+            else if (total == 0)
+            {
+                NativeItem none = new NativeItem("没有匹配「" + spawnQuery + "」的车型", "退格删掉几个字母再试");
+                none.Enabled = false;
+                spawnMenu.Add(none);
+            }
+            else
+            {
+                NativeItem cnt = new NativeItem("命中 " + total + " 台" + (total > hits.Count ? "（先列 " + hits.Count + "）" : "")
+                    + "　刷车 " + Cash(feeSpawn), D0);
+                cnt.Enabled = false;
+                spawnMenu.Add(cnt);
+                spawnMenu.Add(new NativeSeparatorItem());
+
+                foreach (CatCar c0 in hits)
+                {
+                    CatCar cc = c0;
+                    NativeItem it = new NativeItem(cc.Label, cc.CatCn + " · " + Cash(cc.Price) + " · 模型 " + cc.Model);
+                    it.Activated += delegate { AskSpawn(cc); };
+                    spawnMenu.Add(it);
+                }
+            }
 
             spawnMenu.Add(new NativeSeparatorItem());
 
-            // 网页图鉴那条路也放这儿：点「复制模型名」→ 按这一行
+            // 网页图鉴那条路：点「复制刷车串」→ 按这一行
             NativeItem clip = new NativeItem("从剪贴板刷车（" + Cash(feeSpawn) + "）",
-                "网页里点「复制模型名」，回来按这一行直接刷出来");
+                clipPeek.Length == 0 ? "剪贴板里现在没有文字：图鉴里点「复制刷车串」再来"
+                                     : "剪贴板：「" + clipPeek + "」");
             clip.Activated += delegate { SpawnFromClipboard(); };
             spawnMenu.Add(clip);
 

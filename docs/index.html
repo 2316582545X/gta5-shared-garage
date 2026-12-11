@@ -374,6 +374,34 @@ function spec(k, v, sub){
   return '<div class="stat"><div class="k">' + k + '</div><div class="v">' + v
     + (sub ? '<small>' + sub + '</small>' : '') + '</div></div>';
 }
+/* 复制刷车串：先走 Clipboard API，被浏览器拦了就退回 textarea + execCommand，
+   再不行就把串显示在页面上让用户自己选中复制（不弹 prompt，免得和游戏抢焦点） */
+function copySpawnStr(s){
+  const btn = document.getElementById("btnCopy");
+  const note = document.getElementById("clipNote");
+  const okUi = () => {
+    btn.textContent = "已复制 ✓";
+    if (note){ note.style.display = "block"; note.innerHTML = "已复制到剪贴板：<code>" + s + "</code>（回游戏按 F7 →「从剪贴板刷车」）"; }
+  };
+  const failUi = () => {
+    btn.textContent = "手动复制 ↓";
+    if (note){ note.style.display = "block"; note.innerHTML = "浏览器不让直接写剪贴板，请选中下面这串手动复制：<br><code style=\"user-select:all\">" + s + "</code>"; }
+  };
+  const fallback = () => {
+    try{
+      const ta = document.createElement("textarea");
+      ta.value = s; ta.style.position = "fixed"; ta.style.top = "-1000px"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.focus(); ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove();
+      if (ok) okUi(); else failUi();
+    }catch(e){ failUi(); }
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(s).then(okUi).catch(fallback);
+  } else fallback();
+}
+
 function openSheet(d){
   const src = IMG(d.m);
   const isOwn = owned.has(d.m);
@@ -401,6 +429,7 @@ function openSheet(d){
     +     spec("段位", d.tr || "—", d.tr ? "赛道分级" : "")
     +     spec("尺寸", dims)
     +   '</div>'
+    +     '<div class="note" id="clipNote" style="display:none"></div>'
     +   feats
     +   '<div class="row">'
     +     '<button class="btn pri" id="btnOwn">' + (isOwn ? "✓ 已拥有（点击取消）" : "标记为已拥有") + '</button>'
@@ -420,11 +449,7 @@ function openSheet(d){
     if (owned.has(d.m)) owned.delete(d.m); else owned.add(d.m);
     saveOwned(); openSheet(d); apply();
   };
-  document.getElementById("btnCopy").onclick = async () => {
-    const s = "carshare:" + d.m;
-    try { await navigator.clipboard.writeText(s); document.getElementById("btnCopy").textContent = "已复制 ✓"; }
-    catch(e){ prompt("手动复制刷车串：", s); }
-  };
+  document.getElementById("btnCopy").onclick = () => copySpawnStr("carshare:" + d.m);
   document.getElementById("btnClose2").onclick = closeSheet;
   mask.classList.add("on");
 }
