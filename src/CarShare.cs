@@ -3543,32 +3543,39 @@ public class CarShare : Script
         try { return Function.Call<int>(Hash.GET_VEHICLE_MOD, v, type); } catch { return -1; }
     }
 
-    // 涡轮(18) 是"开关型"改装件，不是列档型：GET_NUM_VEHICLE_MODS 对它永远回 0（哪怕引擎槽=4），
-    // 所以"有没有槽"只能试着切一下 → 回读 → 再切回去。1 = 有槽，0 = 没槽。
+    // 涡轮(18) 是开关型(toggle)改装件：GET_NUM_VEHICLE_MODS 对它永远回 0，
+    // GET_VEHICLE_MOD 也永远回 -1（装了也是 -1），这两个都读不出来。
+    // 开关型件唯一正确的读法是 IS_TOGGLE_MOD_ON，装/卸用 TOGGLE_VEHICLE_MOD。
+    private static bool TurboOn(Vehicle v)
+    {
+        try { return Function.Call<bool>(Hash.IS_TOGGLE_MOD_ON, v, 18); } catch { return false; }
+    }
+
+    // 1 = 有这个槽（装得上），0 = 没这个槽
     private static int TurboCount(Vehicle v)
     {
         try
         {
-            if (Function.Call<int>(Hash.GET_VEHICLE_MOD, v, 18) >= 0) return 1;   // 已经装着
+            if (TurboOn(v)) return 1;
             Function.Call(Hash.TOGGLE_VEHICLE_MOD, v, 18);
-            bool ok = Function.Call<int>(Hash.GET_VEHICLE_MOD, v, 18) >= 0;
-            if (ok) Function.Call(Hash.TOGGLE_VEHICLE_MOD, v, 18);               // 切回原厂
+            bool ok = TurboOn(v);
+            if (ok) Function.Call(Hash.TOGGLE_VEHICLE_MOD, v, 18);   // 探完立刻还原
             return ok ? 1 : 0;
         }
         catch { return 0; }
     }
 
-    private static int TurboIndex(Vehicle v) { return SlotIndex(v, 18); }
+    // 统一成"装了 = 0，原厂 = -1"，外面那些档位逻辑就能照常跑
+    private static int TurboIndex(Vehicle v) { return TurboOn(v) ? 0 : -1; }
 
-    // ix >= 0 = 装上涡轮，ix < 0 = 退回原厂；写完自己回读，不靠 SET_VEHICLE_MOD 硬塞
     private static void SetTurbo(Vehicle v, int ix)
     {
         try
         {
             bool want = ix >= 0;
-            if (want == (SlotIndex(v, 18) >= 0)) return;
+            if (want == TurboOn(v)) return;
             Function.Call(Hash.TOGGLE_VEHICLE_MOD, v, 18);
-            if (want != (SlotIndex(v, 18) >= 0)) Function.Call(Hash.SET_VEHICLE_MOD, v, 18, want ? 0 : -1, false);
+            if (want != TurboOn(v)) Function.Call(Hash.SET_VEHICLE_MOD, v, 18, want ? 0 : -1, false);
         }
         catch { }
     }
@@ -3578,10 +3585,12 @@ public class CarShare : Script
         try
         {
             int n11 = -99, n18 = -99, k18 = -99;
+            bool ton = false;
+            try { ton = Function.Call<bool>(Hash.IS_TOGGLE_MOD_ON, v, 18); } catch { }
             try { n11 = Function.Call<int>(Hash.GET_NUM_VEHICLE_MODS, v, 11); } catch { }
             try { n18 = Function.Call<int>(Hash.GET_NUM_VEHICLE_MODS, v, 18); } catch { }
             try { k18 = Function.Call<int>(Hash.GET_VEHICLE_MOD, v, 18); } catch { }
-            return "引擎槽=" + n11 + " 涡轮槽=" + n18 + " 涡轮档=" + k18;
+            return "引擎槽=" + n11 + " 涡轮槽=" + n18 + " 涡轮档=" + k18 + " 开关=" + ton;
         }
         catch { return "?"; }
     }
