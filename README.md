@@ -187,6 +187,21 @@ Requires Script Hook V, ScriptHookVDotNet 3 (≥3.6) and LemonUI 2.0 (SHVDN3). *
 
 ---
 
+## 支线：N.O.S. Nitro Overdrive 调校
+
+CarShare 用 `CREATE_VEHICLE` 刷出的车是临时实体，没有存档身份，因此任何依赖"车辆身份"的第三方 mod 都要单独适配。这条支线记录的是 **N.O.S. – Nitro Overdrive System 1.9.7** 的整套适配结论：
+
+- **问题**：mod 认不出 CarShare 刷出的车，每次叫车都新建一条默认记录，改装店里改好的样式/回充一叫车就回默认
+- **解法**：改 dll IL —— 在 `VehicleSimulationState` 构造函数注入目标配置，并把 17 个报价方法清零
+- **结果**：全车统一 Plasma Jet + Original 青焰 + Combined Overdrive + 180 单位、改装店全免费、HUD 只留左下一行
+
+完整分析与可复现补丁：
+
+- [docs/nos-nitro-overdrive-tuning.md](docs/nos-nitro-overdrive-tuning.md)
+- [patches/build_fixed.ps1](patches/build_fixed.ps1)
+
+---
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
