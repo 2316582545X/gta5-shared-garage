@@ -1,7 +1,7 @@
 # GTA5 Enhanced · N.O.S. Nitro Overdrive System 1.9.7 调校记录
 
 > 记录时间：2026-12-15
-> 游戏版本：GTA V Enhanced 1.0.1158.16（线下模式）
+> 游戏版本：GTA V Enhanced 1.0.1158.13（线下模式，ScriptHookV 识别为 `VER_EN_1_0_1158_13`）
 > Mod：N.O.S. – Nitro Overdrive System 1.9.7（ScriptHookVDotNet3 脚本，无源码）
 
 ---
