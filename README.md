@@ -210,6 +210,14 @@ Requires Script Hook V, ScriptHookVDotNet 3 (>= 3.6) and LemonUI 2.0 (SHVDN3 bui
 
 ---
 
+## 支线记录
+
+**[氮气支线 · N.O.S. Nitro Overdrive 调校记录](https://github.com/2316582545X/gta5-shared-garage/tree/nos-nitro-overdrive/docs/nos)**
+
+记录了 CarShare 刷出的车不被 N.O.S. mod 认领、每次重新叫车就掉配置的问题，以及在 dll 层强制默认值的做法、四个坑和复现脚本。内容放在 `nos-nitro-overdrive` 分支，与本主线代码无关。
+
+---
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
