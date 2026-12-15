@@ -687,10 +687,10 @@ public class CarShare : Script
             if (i == 18)
             {
                 // 涡轮走原生，SHVDN 的集合封面对这个槽位不可靠
-                if (TurboCount(v) > 1)
+                if (TurboCount(v) > 0)
                 {
                     int ti = TurboIndex(v);
-                    if (ti > 0) r.ModIdx[i] = ti;
+                    if (ti >= 0) r.ModIdx[i] = ti;
                 }
                 continue;
             }
@@ -1855,8 +1855,10 @@ public class CarShare : Script
                     {
                         if (curV != null && curV.Exists())
                         {
-                            hasTurboSlot = TurboCount(curV) > 1;
-                            nitroOn = hasTurboSlot && TurboIndex(curV) > 0;
+                            EnsureKit(curV);
+                            hasTurboSlot = TurboCount(curV) > 0;
+                            nitroOn = hasTurboSlot && TurboIndex(curV) >= 0;
+                            if (!hasTurboSlot) Log("no turbo slot: model=" + curV.Model.Hash + " " + SlotProbe(curV));
                         }
                     }
                     catch { }
@@ -2116,6 +2118,7 @@ public class CarShare : Script
                 else
                 {
                     Vehicle v12 = curV;
+                    EnsureKit(v12);
                     VehicleModCollection m12 = v12.Mods;
                     // 这里绝对不能调 InstallModKit：SET_VEHICLE_MOD_KIT 会把已经装好的改装件
                     // 重置成套件默认值，等于每进一次改装列表就把上一件改的东西抹掉
@@ -2183,7 +2186,7 @@ public class CarShare : Script
                     {
                         cnt = TurboCount(v13);
                         int ti = TurboIndex(v13);
-                        cur = ti > 0 ? ti : -1;              // 0 = 原厂，菜单里按"不装"处理
+                        cur = ti >= 0 ? ti : -1;              // 0 = 原厂，菜单里按"不装"处理
                     }
                     else
                     try
@@ -3219,13 +3222,14 @@ public class CarShare : Script
         try
         {
             if (v == null || !v.Exists()) return false;
+            EnsureKit(v);
             VehicleModCollection m = v.Mods;
             foreach (VehicleModType t in PerfSlots)
             {
                 if ((int)t == 18)
                 {
                     int tc = TurboCount(v);
-                    if (tc <= 1) continue;                 // 没涡轮槽＝不欠改
+                    if (tc <= 0) continue;                 // 没涡轮槽＝不欠改
                     if (TurboIndex(v) != tc - 1) return false;
                     continue;
                 }
@@ -3258,7 +3262,7 @@ public class CarShare : Script
                 if ((int)t == 18)
                 {
                     int tc = TurboCount(v);
-                    if (tc > 1 && TurboIndex(v) != tc - 1) SetTurbo(v, tc - 1);
+                    if (tc > 0 && TurboIndex(v) != tc - 1) SetTurbo(v, tc - 1);
                     continue;
                 }
                 try
@@ -3300,7 +3304,7 @@ public class CarShare : Script
                 if ((int)t == 18)
                 {
                     int tc = TurboCount(v);
-                    if (tc <= 1) { sb.Append(ModName(t) + "无 "); continue; }
+                    if (tc <= 0) { sb.Append(ModName(t) + "无 "); continue; }
                     if (TurboIndex(v) != tc - 1) SetTurbo(v, tc - 1);
                     sb.Append(ModName(t) + " " + (TurboIndex(v) + 1) + "/" + tc + "  ");
                     continue;
@@ -3343,10 +3347,13 @@ public class CarShare : Script
         {
             if (v == null || !v.Exists()) { Notify("~y~现在没有可操作的车"); return; }
             int tcnt = TurboCount(v);
-            if (tcnt <= 1) { Notify("~y~这台车没有涡轮槽，装不了氮气"); return; }
+            if (tcnt <= 0) { Notify("~y~这台车没有涡轮槽（" + SlotProbe(v) + "）"); return; }
 
-            bool on = TurboIndex(v) > 0;
-            SetTurbo(v, on ? 0 : (tcnt - 1));
+            bool on = TurboIndex(v) >= 0;
+            SetTurbo(v, on ? -1 : (tcnt - 1));
+            int now = TurboIndex(v);
+            bool ok = on ? (now < 0) : (now >= 0);
+            if (!ok) { Notify("~r~涡轮没写进去：" + SlotProbe(v)); Log("nitro toggle failed " + SlotProbe(v)); return; }
             bool saved = SaveAfterMod(v);
             Notify(on ? "~y~氮气 关~s~（涡轮退回原厂）" + (saved ? "" : "（未入库）")
                       : "~g~氮气 开~s~（涡轮已装，按住加速键试试）" + (saved ? "" : "（未入库）"));
@@ -3495,19 +3502,71 @@ public class CarShare : Script
 
     // 涡轮槽(18)必须直接问原生：SHVDN3 的 VehicleModCollection 对枚举里没定义的槽位
     // 会走 Contains 返回 false / 索引器抛异常，表现出来就是"这车有涡轮槽却报没有"
-    private static int TurboCount(Vehicle v)
+    // 车库刷出来的车没装改装套件（mod kit），这时原生 GET_NUM_VEHICLE_MODS 对所有槽位
+    // 一律回 0，表现出来就是"这车明明有涡轮槽，却报没有 / 改装页一片空"。
+    // 先按原样问，问不出来就补套件（补完把已装的件按原值全写回，不动外观），再问一次。
+    private static bool HasKit(Vehicle v)
     {
-        try { return Function.Call<int>(Hash.GET_NUM_VEHICLE_MODS, v, 18) + 1; } catch { return 1; }
+        try { return Function.Call<int>(Hash.GET_NUM_VEHICLE_MODS, v, 11) > 0; } catch { return false; }
     }
 
-    private static int TurboIndex(Vehicle v)
+    private static void EnsureKit(Vehicle v)
     {
-        try { return Function.Call<int>(Hash.GET_VEHICLE_MOD, v, 18); } catch { return 0; }
+        try
+        {
+            if (v == null || !v.Exists() || HasKit(v)) return;
+            int[] snap = new int[50];
+            for (int i = 0; i < 50; i++)
+            {
+                try { snap[i] = Function.Call<int>(Hash.GET_VEHICLE_MOD, v, i); }
+                catch { snap[i] = -1; }
+            }
+            Function.Call(Hash.SET_VEHICLE_MOD_KIT, v, 0);
+            for (int i = 0; i < 50; i++)
+                if (snap[i] >= 0) { try { Function.Call(Hash.SET_VEHICLE_MOD, v, i, snap[i], false); } catch { } }
+        }
+        catch { }
     }
+
+    // 槽位档位数，0 = 这台车没这个槽
+    private static int SlotCount(Vehicle v, int type)
+    {
+        try
+        {
+            int n = Function.Call<int>(Hash.GET_NUM_VEHICLE_MODS, v, type);
+            if (n > 0) return n;
+            EnsureKit(v);
+            n = Function.Call<int>(Hash.GET_NUM_VEHICLE_MODS, v, type);
+            return n > 0 ? n : 0;
+        }
+        catch { return 0; }
+    }
+
+    private static int SlotIndex(Vehicle v, int type)
+    {
+        try { return Function.Call<int>(Hash.GET_VEHICLE_MOD, v, type); } catch { return -1; }
+    }
+
+    // 涡轮(18)：只有 1 档（索引 0），原厂是 -1
+    private static int TurboCount(Vehicle v) { return SlotCount(v, 18); }
+    private static int TurboIndex(Vehicle v) { return SlotIndex(v, 18); }
 
     private static void SetTurbo(Vehicle v, int ix)
     {
         try { Function.Call(Hash.SET_VEHICLE_MOD, v, 18, ix, false); } catch { }
+    }
+
+    private static string SlotProbe(Vehicle v)
+    {
+        try
+        {
+            int n11 = -99, n18 = -99, k18 = -99;
+            try { n11 = Function.Call<int>(Hash.GET_NUM_VEHICLE_MODS, v, 11); } catch { }
+            try { n18 = Function.Call<int>(Hash.GET_NUM_VEHICLE_MODS, v, 18); } catch { }
+            try { k18 = Function.Call<int>(Hash.GET_VEHICLE_MOD, v, 18); } catch { }
+            return "引擎槽=" + n11 + " 涡轮槽=" + n18 + " 涡轮档=" + k18;
+        }
+        catch { return "?"; }
     }
 
     private static string ModName(VehicleModType t)
@@ -3773,7 +3832,7 @@ public class CarShare : Script
                 VehicleModType t = (VehicleModType)i;
                 if (i == 18)
                 {
-                    if (TurboCount(v) > 1) SetTurbo(v, r.ModIdx[i]);
+                    if (TurboCount(v) > 0) SetTurbo(v, r.ModIdx[i]);
                     continue;
                 }
                 try
