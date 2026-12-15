@@ -14,6 +14,7 @@
 |---|---|
 | `nos-nitro-overdrive-tuning.md` | 完整记录：目标配置、问题取证、原因分析、dll 补丁方案、踩坑、ini 与 `Vehicles.xml` 改动、样式与颜色编号表、备份链 |
 | `build_fixed.ps1` | 复现脚本：用 Mono.Cecil 清零 17 个报价方法，并在 `VehicleSimulationState..ctor` 注入默认配置 |
+| `lessons.md` | 可复用经验：什么时候必须动 IL、四个必踩的坑、值改完又回滚的排查顺序、怎么判断报错不是这次引入的 |
 
 ## 前置条件
 
