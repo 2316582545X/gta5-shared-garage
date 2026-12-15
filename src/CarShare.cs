@@ -1839,6 +1839,27 @@ public class CarShare : Script
                     maxp.Activated += delegate { MaxPerfManual(); };
                     mainMenu.Add(maxp);
 
+                    // 氮气开关就摆在满改下面：车上的涡轮装了没有，直接决定 CarNitro 喷不喷
+                    bool nitroOn = false, hasTurboSlot = false;
+                    int turboLast = 0;
+                    try
+                    {
+                        if (curV != null && curV.Exists())
+                        {
+                            VehicleModCollection vm = curV.Mods;
+                            hasTurboSlot = vm.Contains((VehicleModType)18) && vm[(VehicleModType)18].Count > 1;
+                            turboLast = hasTurboSlot ? vm[(VehicleModType)18].Count - 1 : 0;
+                            nitroOn = hasTurboSlot && vm[(VehicleModType)18].Index > 0;
+                        }
+                    }
+                    catch { }
+                    NativeItem nitroIt = new NativeItem("氮气：" + (nitroOn ? "开（涡轮已装）" : "关（涡轮原厂）"),
+                        hasTurboSlot ? "点一下切换：装上涡轮＝按住左Shift（手柄按你设的氮气键）有氮气；退回原厂＝没氮气"
+                                     : "这台车没有涡轮槽，装不了氮气");
+                    nitroIt.Enabled = hasTurboSlot;
+                    nitroIt.Activated += delegate { ToggleNitro(curV); };
+                    mainMenu.Add(nitroIt);
+
                     int curCls7 = -1;
                     try { curCls7 = Function.Call<int>(Hash.GET_VEHICLE_CLASS, curV); } catch { }
                     bool isAir7 = CatOf(curCls7) == 2;
@@ -3272,6 +3293,27 @@ public class CarShare : Script
             pendingRebuild = true;
         }
         catch (Exception ex) { Notify("~r~满改失败：" + ex.Message); Log("maxperf error: " + ex); }
+    }
+
+    // 氮气开关：本质是把涡轮槽在原厂 / 最高档之间来回切（CarNitro 认得"有没有涡轮"）
+    private void ToggleNitro(Vehicle v)
+    {
+        try
+        {
+            if (v == null || !v.Exists()) { Notify("~y~现在没有可操作的车"); return; }
+            VehicleModCollection m = v.Mods;
+            VehicleModType turbo = (VehicleModType)18;
+            if (!m.Contains(turbo) || m[turbo].Count <= 1) { Notify("~y~这台车没有涡轮槽，装不了氮气"); return; }
+
+            bool on = m[turbo].Index > 0;
+            m[turbo].Index = on ? 0 : (m[turbo].Count - 1);
+            bool saved = SaveAfterMod(v);
+            Notify(on ? "~y~氮气 关~s~（涡轮退回原厂）" + (saved ? "" : "（未入库）")
+                      : "~g~氮气 开~s~（涡轮已装，按住加速键试试）" + (saved ? "" : "（未入库）"));
+            Log("nitro toggle -> " + (!on) + " saved=" + saved);
+            pendingRebuild = true;
+        }
+        catch (Exception ex) { Notify("~r~氮气开关失败：" + ex.Message); Log("nitro: " + ex); }
     }
 
     // ---------------- 防护（防爆 / 防弹） ----------------
