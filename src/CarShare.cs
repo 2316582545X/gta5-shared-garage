@@ -1860,8 +1860,9 @@ public class CarShare : Script
                     catch { }
                     NativeItem nitroIt = new NativeItem("氮气：" + (nitroOn ? "开（涡轮已装）" : "关（涡轮原厂）"),
                         hasTurboSlot ? "点一下切换：装上涡轮＝按住左Shift（手柄按你设的氮气键）有氮气；退回原厂＝没氮气"
-                                     : "这台车没有涡轮槽，装不了氮气");
-                    nitroIt.Enabled = hasTurboSlot;
+                                     : "这台车探不到涡轮槽，点一下照样现场强装（外观件会原样写回）");
+                    // 不再置灰：探针读不到也允许点，点了现场真装，装不上会明说
+                    nitroIt.Enabled = true;
                     nitroIt.Activated += delegate { ToggleNitro(curV); };
                     mainMenu.Add(nitroIt);
 
@@ -3342,14 +3343,19 @@ public class CarShare : Script
         try
         {
             if (v == null || !v.Exists()) { Notify("~y~现在没有可操作的车"); return; }
-            int tcnt = TurboCount(v);
-            if (tcnt <= 0) { Notify("~y~这台车没有涡轮槽（" + SlotProbe(v) + "）"); return; }
-
-            bool on = TurboIndex(v) >= 0;
-            SetTurbo(v, on ? -1 : (tcnt - 1));
-            int now = TurboIndex(v);
-            bool ok = on ? (now < 0) : (now >= 0);
-            if (!ok) { Notify("~r~涡轮没写进去：" + SlotProbe(v)); Log("nitro toggle failed " + SlotProbe(v)); return; }
+            bool on = TurboOn(v);
+            if (on)
+            {
+                Function.Call(Hash.TOGGLE_VEHICLE_MOD, v, 18);
+                if (TurboOn(v)) Function.Call(Hash.SET_VEHICLE_MOD, v, 18, -1, false);
+                if (TurboOn(v)) { Notify("~r~涡轮卸不下来（" + SlotProbe(v) + "）"); Log("nitro off failed " + SlotProbe(v)); return; }
+            }
+            else if (!ForceTurboOn(v))
+            {
+                Notify("~r~这台车游戏里不让装涡轮（" + SlotProbe(v) + "）");
+                Log("nitro on failed " + SlotProbe(v));
+                return;
+            }
             bool saved = SaveAfterMod(v);
             Notify(on ? "~y~氮气 关~s~（涡轮退回原厂）" + (saved ? "" : "（未入库）")
                       : "~g~氮气 开~s~（涡轮已装，按住加速键试试）" + (saved ? "" : "（未入库）"));
@@ -3578,6 +3584,41 @@ public class CarShare : Script
             if (want != TurboOn(v)) Function.Call(Hash.SET_VEHICLE_MOD, v, 18, want ? 0 : -1, false);
         }
         catch { }
+    }
+
+    // 保底：快照全部已装件 → 强装套件 → 按原值写回（外观不动）
+    private static void ForceKit(Vehicle v)
+    {
+        try
+        {
+            int[] snap = new int[50];
+            for (int i = 0; i < 50; i++)
+            {
+                try { snap[i] = Function.Call<int>(Hash.GET_VEHICLE_MOD, v, i); }
+                catch { snap[i] = -1; }
+            }
+            Function.Call(Hash.SET_VEHICLE_MOD_KIT, v, 0);
+            for (int i = 0; i < 50; i++)
+                if (snap[i] >= 0) { try { Function.Call(Hash.SET_VEHICLE_MOD, v, i, snap[i], false); } catch { } }
+        }
+        catch { }
+    }
+
+    // 装涡轮：TOGGLE → 强装套件＋SET_VEHICLE_MOD → 再 TOGGLE，哪条通就用哪条
+    private static bool ForceTurboOn(Vehicle v)
+    {
+        try
+        {
+            if (TurboOn(v)) return true;
+            Function.Call(Hash.TOGGLE_VEHICLE_MOD, v, 18);
+            if (TurboOn(v)) return true;
+            ForceKit(v);
+            Function.Call(Hash.SET_VEHICLE_MOD, v, 18, 0, false);
+            if (TurboOn(v)) return true;
+            Function.Call(Hash.TOGGLE_VEHICLE_MOD, v, 18);
+            return TurboOn(v);
+        }
+        catch { return false; }
     }
 
     private static string SlotProbe(Vehicle v)
