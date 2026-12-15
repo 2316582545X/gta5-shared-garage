@@ -1845,26 +1845,7 @@ public class CarShare : Script
                     maxp.Activated += delegate { MaxPerfManual(); };
                     mainMenu.Add(maxp);
 
-                    // 氮气开关就摆在满改下面：车上的涡轮装了没有，直接决定 CarNitro 喷不喷
-                    bool nitroOn = false, hasTurboSlot = false;
-                    try
-                    {
-                        if (curV != null && curV.Exists())
-                        {
-                            EnsureKit(curV);
-                            hasTurboSlot = TurboCount(curV) > 0;
-                            nitroOn = hasTurboSlot && TurboIndex(curV) >= 0;
-                            Log("turbo check: model=" + curV.Model.Hash + " slot=" + hasTurboSlot + " on=" + nitroOn + " " + SlotProbe(curV));
-                        }
-                    }
-                    catch { }
-                    NativeItem nitroIt = new NativeItem("氮气：" + (nitroOn ? "开（涡轮已装）" : "关（涡轮原厂）"),
-                        hasTurboSlot ? "点一下切换：装上涡轮＝按住左Shift（手柄按你设的氮气键）有氮气；退回原厂＝没氮气"
-                                     : "这台车探不到涡轮槽，点一下照样现场强装（外观件会原样写回）");
-                    // 不再置灰：探针读不到也允许点，点了现场真装，装不上会明说
-                    nitroIt.Enabled = true;
-                    nitroIt.Activated += delegate { ToggleNitro(curV); };
-                    mainMenu.Add(nitroIt);
+                    // 氮气不再跟涡轮绑：所有车都能喷，跟改装无关，菜单里不放这一行
 
                     int curCls7 = -1;
                     try { curCls7 = Function.Call<int>(Hash.GET_VEHICLE_CLASS, curV); } catch { }
