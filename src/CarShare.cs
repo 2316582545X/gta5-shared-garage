@@ -198,6 +198,7 @@ public class CarShare : Script
     // ---------------- 设置 ----------------
     // 真名对照：由 AutoCatalog 的 site_catalog.json 生成，格式 哈希<TAB>真名
     private static readonly Dictionary<int, string> realNames = new Dictionary<int, string>();
+    private static readonly Dictionary<int, string> makeNames = new Dictionary<int, string>();
     private static bool realNameOn = true;
 
     private void LoadRealNames()
@@ -414,23 +415,63 @@ public class CarShare : Script
             string label = Function.Call<string>(Hash.GET_DISPLAY_NAME_FROM_VEHICLE_MODEL, model);
             if (string.IsNullOrEmpty(label)) return "";
             string zh = Game.GetLocalizedString(label);
-            if (!string.IsNullOrEmpty(zh) && !zh.StartsWith("~") && zh != "NULL") return zh;
-            return label;
+            if (!string.IsNullOrEmpty(zh) && !zh.StartsWith("~") && zh != "NULL") return CleanName(zh);
+            return CleanName(label);
         }
         catch { return ""; }
     }
 
     private static string MakeName(int model)
     {
+        string hit;
+        if (makeNames.TryGetValue(model, out hit)) return hit;
+        string res = "";
         try
         {
             string label = Function.Call<string>(Hash.GET_MAKE_NAME_FROM_VEHICLE_MODEL, model);
-            if (string.IsNullOrEmpty(label)) return "";
-            string zh = Game.GetLocalizedString(label);
-            if (!string.IsNullOrEmpty(zh) && !zh.StartsWith("~") && zh != "NULL") return zh;
-            return label;
+            if (!string.IsNullOrEmpty(label))
+            {
+                string zh = Game.GetLocalizedString(label);
+                res = (!string.IsNullOrEmpty(zh) && !zh.StartsWith("~") && zh != "NULL") ? CleanName(zh) : CleanName(label);
+            }
         }
-        catch { return ""; }
+        catch { }
+        makeNames[model] = res;
+        return res;
+    }
+
+    // 游戏中文名里用 µ 当分隔符（B-11µ突击部队 / 密探µS），菜单字体不一定有这个字形，
+    // 统一换成空格，顺便压掉重复空格
+    private static string CleanName(string s)
+    {
+        if (string.IsNullOrEmpty(s)) return s;
+        s = s.Replace('\u00B5', ' ');
+        while (s.Contains("  ")) s = s.Replace("  ", " ");
+        return s.Trim();
+    }
+
+    // 目录里的模型名大多是普通名字，少数新 DLC 车是 0x 开头的哈希，要按数值用
+    private static int ModelHash(string model)
+    {
+        if (!string.IsNullOrEmpty(model) && model.StartsWith("0x", StringComparison.OrdinalIgnoreCase) && model.Length > 2)
+        {
+            uint h;
+            if (uint.TryParse(model.Substring(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out h))
+                return unchecked((int)h);
+        }
+        return Function.Call<int>(Hash.GET_HASH_KEY, model);
+    }
+
+    // 刷车器里显示的车名：一律用游戏官方中文名（真实品牌只留在网页图鉴当原型备注）
+    private static string CatName(CatCar c)
+    {
+        try
+        {
+            string n = NameOfModel(ModelHash(c.Model));
+            if (!string.IsNullOrEmpty(n)) return n;
+        }
+        catch { }
+        return c.Label;
     }
 
     // ---------------- 存档 ----------------
@@ -811,14 +852,18 @@ public class CarShare : Script
 
     private static string BrandOf(CarRec r)
     {
-        string n = NameOf(r);
-        if (string.IsNullOrEmpty(n)) return "未知";
-        if (n.StartsWith("车型 ")) return "未知";   // 没有真名、也没存中文名的老记录
-        foreach (string mb in MultiBrands)
-            if (n.StartsWith(mb, StringComparison.OrdinalIgnoreCase))
-                return CanonBrand(mb);
-        int sp = n.IndexOf(' ');
-        return CanonBrand(sp > 0 ? n.Substring(0, sp) : n);
+        // 车名统一成游戏官方中文名后，中文名里没有“品牌 + 车型”的空格，不能再拿
+        // 车名第一个词当品牌；直接用游戏给的车厂名（佩嘉西 / 古罗帝 / 绝致…）
+        string mk = MakeName(r.Model);
+        if (!string.IsNullOrEmpty(mk))
+        {
+            foreach (string mb in MultiBrands)
+                if (mk.StartsWith(mb, StringComparison.OrdinalIgnoreCase))
+                    return CanonBrand(mb);
+            int sp = mk.IndexOf(' ');
+            return CanonBrand(sp > 0 ? mk.Substring(0, sp) : mk);
+        }
+        return "其他";
     }
 
     // 同一厂商的不同写法并到一个页里，免得分成两页
@@ -840,7 +885,9 @@ public class CarShare : Script
             if (string.IsNullOrEmpty(b)) continue;
             if (seen.Add(b)) list.Add(b);
         }
-        list.Sort(StringComparer.OrdinalIgnoreCase);
+        // 品牌名现在是中文（佩嘉西 / 古罗帝），按拼音排，别按 Unicode 码点乱序
+        try { list.Sort(StringComparer.Create(CultureInfo.GetCultureInfo("zh-CN"), false)); }
+        catch { list.Sort(StringComparer.OrdinalIgnoreCase); }
         return list;
     }
 
@@ -1328,9 +1375,9 @@ public class CarShare : Script
             if (!CanPay(feeSpawn, "刷车")) { if (spawnMenu != null) spawnMenu.Visible = true; return; }
 
             CarRec tmp = new CarRec();
-            tmp.Model = Function.Call<int>(Hash.GET_HASH_KEY, c.Model);
+            tmp.Model = ModelHash(c.Model);
             tmp.Plate = "";
-            tmp.DispName = c.Label;
+            tmp.DispName = CatName(c);
             try { tmp.Cls = Function.Call<int>(Hash.GET_VEHICLE_CLASS_FROM_NAME, tmp.Model); }
             catch { tmp.Cls = 0; }
 
@@ -1788,7 +1835,7 @@ public class CarShare : Script
 
                     mainMenu.Add(new NativeSeparatorItem());
 
-                    NativeItem maxp = new NativeItem("一键满改（性能 + 防御）" + "（" + Cash(feeMaxPerf) + "）", "引擎 / 刹车 / 变速箱 / 装甲，全部顶到最高档");
+                    NativeItem maxp = new NativeItem("一键满改（性能 + 防御）" + "（" + Cash(feeMaxPerf) + "）", "引擎 / 刹车 / 变速箱 / 涡轮 / 装甲，全部顶到最高档");
                     maxp.Activated += delegate { MaxPerfManual(); };
                     mainMenu.Add(maxp);
 
@@ -2850,7 +2897,7 @@ public class CarShare : Script
                 for (int i = 0; i < spawnRecent.Count && i < 6; i++)
                 {
                     CatCar rc = LookupModel(spawnRecent[i]);
-                    NativeItem it = new NativeItem(rc.Label, rc.CatCn + " · 模型 " + rc.Model);
+                    NativeItem it = new NativeItem(CatName(rc), rc.CatCn + " · 模型 " + rc.Model);
                     it.Activated += delegate { clipPickMode = false; AskSpawn(rc); };
                     spawnMenu.Add(it);
                 }
@@ -2876,7 +2923,7 @@ public class CarShare : Script
         foreach (CatCar c0 in clipCandidates)
         {
             CatCar cc = c0;
-            NativeItem it = new NativeItem(cc.Label, "carshare:" + cc.Model + " · " + cc.CatCn);
+            NativeItem it = new NativeItem(CatName(cc), "carshare:" + cc.Model + " · " + cc.CatCn);
             it.Activated += delegate { clipPickMode = false; AskSpawn(cc); };
             spawnMenu.Add(it);
         }
@@ -2911,9 +2958,9 @@ public class CarShare : Script
             BuildSpawnMenu();
 
             CarRec tmp = new CarRec();
-            tmp.Model = Function.Call<int>(Hash.GET_HASH_KEY, c.Model);
+            tmp.Model = ModelHash(c.Model);
             tmp.Plate = "";
-            tmp.DispName = c.Label;
+            tmp.DispName = CatName(c);
             try { tmp.Cls = Function.Call<int>(Hash.GET_VEHICLE_CLASS_FROM_NAME, tmp.Model); }
             catch { tmp.Cls = 0; }
             ShowPreview(tmp, true);     // force：就算关掉了「车辆预览」，确认页也要给看实体
@@ -2944,7 +2991,7 @@ public class CarShare : Script
         spawnMenu.Add(head);
         spawnMenu.Add(new NativeSeparatorItem());
 
-        NativeItem name = new NativeItem("车型：" + c.Label, "分类 " + c.CatCn + "　目录价 " + Cash(c.Price));
+        NativeItem name = new NativeItem("车型：" + CatName(c), "英文名 " + c.Label + " · 分类 " + c.CatCn + "　目录价 " + Cash(c.Price));
         name.Enabled = false;
         spawnMenu.Add(name);
 
@@ -3124,17 +3171,41 @@ public class CarShare : Script
         navLockUntil = Game.GameTime + 200;
     }
 
-    // 性能件一键满级：引擎 / 刹车 / 变速箱 / 装甲（防御）直接顶到最高档，不用用户一档一档点
+    // 性能件是否已经全在最高档（引擎 / 刹车 / 变速箱 / 涡轮 / 装甲）
+    // 车本身没有该槽位、或只有原厂一档的，算作已满，不算欠改
+    private static bool IsAllMaxed(Vehicle v)
+    {
+        try
+        {
+            if (v == null || !v.Exists()) return false;
+            VehicleModCollection m = v.Mods;
+            foreach (VehicleModType t in PerfSlots)
+            {
+                try
+                {
+                    if (!m.Contains(t)) continue;
+                    int last = m[t].Count - 1;
+                    if (last <= 0) continue;
+                    if (m[t].Index != last) return false;
+                }
+                catch { return false; }
+            }
+            return true;
+        }
+        catch { return false; }
+    }
+
+    // 性能件一键满级：引擎 / 刹车 / 变速箱 / 涡轮 / 装甲（防御）直接顶到最高档，不用用户一档一档点
     private void MaxOutPerformance(Vehicle v)
     {
         try
         {
             if (v == null || !v.Exists()) return;
+            if (IsAllMaxed(v)) return;                      // 已经全是最高档，没必要再动一遍
             VehicleModCollection m = v.Mods;
             // 注意：这里不装套件。SET_VEHICLE_MOD_KIT 会把车上已有的改装件重置，
             // 在"改完一件顺手顶性能件"这种场景里调用会把刚改的那件抹掉
-            VehicleModType[] perf = { VehicleModType.Engine, VehicleModType.Brakes, VehicleModType.Transmission, VehicleModType.Armor };
-            foreach (VehicleModType t in perf)
+            foreach (VehicleModType t in PerfSlots)
             {
                 try
                 {
@@ -3156,6 +3227,12 @@ public class CarShare : Script
             Ped p = Game.Player.Character;
             Vehicle v = (p != null && p.IsInVehicle()) ? p.CurrentVehicle : DeployedVehicle();
             if (v == null) { Notify("~y~现在没有可满改的车"); return; }
+            if (IsAllMaxed(v))
+            {
+                // 已经是全满的车再点一次只会白扣一笔钱，这里直接劝退
+                Notify("~y~这台车已经满改了~s~（引擎 / 刹车 / 变速箱 / 涡轮 / 装甲都在最高档），不用再花钱");
+                return;
+            }
             if (!CanPay(feeMaxPerf, "一键满改")) return;
             VehicleModCollection m = v.Mods;
 
@@ -3164,8 +3241,7 @@ public class CarShare : Script
             try { m.InstallModKit(); } catch { }
 
             StringBuilder sb = new StringBuilder();
-            VehicleModType[] perf = { VehicleModType.Engine, VehicleModType.Brakes, VehicleModType.Transmission, VehicleModType.Armor };
-            foreach (VehicleModType t in perf)
+            foreach (VehicleModType t in PerfSlots)
             {
                 try
                 {
@@ -3178,9 +3254,10 @@ public class CarShare : Script
                 catch { sb.Append(ModName(t) + "失败 "); }
             }
 
-            // 外观件写回去
+            // 外观件写回去（涡轮属于性能件，跳过，否则刚顶满的涡轮会被开机时的原厂值覆盖）
             foreach (VehicleModType t in ModOrder)
             {
+                if ((int)t == 18) continue;
                 int ix = keep.ModIdx[(int)t];
                 if (ix < 0) continue;
                 try { if (m.Contains(t)) m[t].Index = ix; } catch { }
@@ -3320,10 +3397,18 @@ public class CarShare : Script
     // 改装槽的中文名
     private static readonly VehicleModType[] ModOrder = new VehicleModType[]
     {
-        // 改装菜单只留外观件：悬挂、前/后保险杠、尾翼、中网、车顶、排气、引擎盖
+        // 改装菜单留外观件：悬挂、前/后保险杠、尾翼、中网、车顶、排气、引擎盖，外加涡轮
         // 引擎 / 刹车 / 变速箱 / 装甲 属于性能件，入库和叫车时自动满级，不再列出来让用户点
+        // 涡轮(18) 列在这里是为了当开关用：装了涡轮才有氮气（见 CarNitro.ini 的 RequireTurbo）
         VehicleModType.Suspension, VehicleModType.FrontBumper, VehicleModType.RearBumper, VehicleModType.Spoilers,
-        VehicleModType.Grille, VehicleModType.Roof, VehicleModType.Exhaust, VehicleModType.Hood
+        VehicleModType.Grille, VehicleModType.Roof, VehicleModType.Exhaust, VehicleModType.Hood,
+        (VehicleModType)18
+    };
+
+    // 性能件槽位：引擎 / 刹车 / 变速箱 / 涡轮 / 装甲（Turbo 在 SHVDN3 的枚举里没有成员，只能强转 18）
+    private static readonly VehicleModType[] PerfSlots = new VehicleModType[]
+    {
+        VehicleModType.Engine, VehicleModType.Brakes, VehicleModType.Transmission, (VehicleModType)18, VehicleModType.Armor
     };
 
     private static string ModName(VehicleModType t)
@@ -3343,6 +3428,7 @@ public class CarShare : Script
             case VehicleModType.Roof: return "车顶";
             case VehicleModType.Hood: return "引擎盖";
             case VehicleModType.Grille: return "中网";
+            case (VehicleModType)18: return "涡轮";
             case VehicleModType.Frame: return "车架";
             case VehicleModType.Fender: return "左翼子板";
             case VehicleModType.RightFender: return "右翼子板";
